@@ -1,0 +1,5 @@
+{
+  "$comment": "For the shadcn CLI and MCP only: they resolve the @/ alias from here. The app is type-checked with app/tsconfig.json (npm run typecheck).",
+  "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./app/src/*"] } },
+  "files": []
+}

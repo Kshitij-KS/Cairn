@@ -151,12 +151,13 @@ function Atlas({ m }: { m: Model }) {
             </div>
           ) : (
             <div className="canvas-grid mx-3 mb-3 min-h-[320px] flex-1 rounded-2xl shadow-[inset_0_0_0_1px_var(--line)] sm:mx-5 sm:mb-5">
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.div key={view === "focus" && selected ? "focus" : "map"} className="h-full"
-                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.14, ease: "easeOut" }}>
-                  {view === "focus" && selected ? <FocusView m={m} /> : <MapView m={m} />}
-                </motion.div>
-              </AnimatePresence>
+              {/* A swap with a quick fade in and no exit animation. AnimatePresence mode="wait" held the
+                  old view until its exit finished; when frames were starved (a busy machine, a
+                  background tab) that exit could stall and leave the stage blank. */}
+              <motion.div key={view === "focus" && selected ? "focus" : "map"} className="h-full"
+                initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14, ease: "easeOut" }}>
+                {view === "focus" && selected ? <FocusView m={m} /> : <MapView m={m} />}
+              </motion.div>
             </div>
           )}
           <footer className="flex gap-4 px-5 pb-4 text-[11.5px] text-faint">

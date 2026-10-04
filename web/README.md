@@ -43,6 +43,21 @@ cp web/data/graph.full.json web/data/graph.json    # local only, never commit th
 
 `web/data/graph.full.json` is listed in `.gitignore`. Keep it that way.
 
+## Adding components with the shadcn MCP (optional)
+
+`web/components.json` configures the shadcn CLI and its MCP server for this app (Tailwind v4 in
+`app/src/index.css`, the `@/` alias in `web/tsconfig.json`), and registers the
+[React Bits](https://reactbits.dev) registry as `@react-bits`. `web/.mcp.json` adds the shadcn MCP
+server for Claude Code: open Claude Code **in `web/`** and ask, for example, "show me the
+backgrounds in the React Bits registry". Nothing from either registry is installed until you ask
+for it.
+
+**Check the licence before you add a React Bits component.** React Bits is MIT + Commons Clause:
+fine inside an application, but its components may not be redistributed on their own. This
+template is Apache-2.0 and is copied by other teams, so a React Bits component committed here
+would carry that restriction to everyone who copies it. Prefer adding them only in your own
+instance, and record any you add in `NOTICE`.
+
 ## What is published and what is not
 
 The public build is driven by each note's `confidentiality` field, so redaction follows the same

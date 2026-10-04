@@ -74,6 +74,9 @@ export class SkyEngine {
   /** 0..1: how far the names of a focus have faded in. They wait until the notes have nearly
    *  arrived, so text never rides along with a moving dot. */
   private namesIn = 1;
+  private lastAmbient = 0;
+  private onScreen = true;
+  private io: IntersectionObserver | null = null;
   /** The same for group names and glows after a rearrangement: the old ones cannot fade out
    *  (they are gone), so the new ones wait until the stars have reached them. */
   private groupsIn = 1; private arranging = false;
@@ -100,6 +103,11 @@ export class SkyEngine {
     // Names are measured once and cached. Geist arrives from the network after the first frames,
     // and a cache of fallback-font widths would then place real, wider names on top of each other.
     try { document.fonts?.addEventListener?.("loadingdone", this.onFonts); } catch { /* no font API */ }
+    // Scrolled out of view (the phone layout), the sky stops its ambient drawing.
+    if (typeof IntersectionObserver !== "undefined") {
+      this.io = new IntersectionObserver((es) => { this.onScreen = es.some((e) => e.isIntersecting); if (this.onScreen) this.kick(); });
+      this.io.observe(canvas);
+    }
   }
   private onFonts = () => { this.widths.clear(); this.kick(); };
 
@@ -107,6 +115,7 @@ export class SkyEngine {
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
     try { document.fonts?.removeEventListener?.("loadingdone", this.onFonts); } catch { /* no font API */ }
+    this.io?.disconnect();
     this.sel.on(".zoom", null);
     this.canvas.removeEventListener("pointermove", this.onMove);
     this.canvas.removeEventListener("pointerleave", this.onLeave);
@@ -339,9 +348,13 @@ export class SkyEngine {
         for (const [id, s] of [...this.stars]) if (s.gone && s.a <= 0.001) this.stars.delete(id);
       } else busy = true;
     }
-    // Ambient life (twinkle, breathing, particles) keeps the loop alive, but only while it is seen.
-    const ambient = !this.reduced && typeof document !== "undefined" && document.visibilityState !== "hidden";
-    if (busy || this.dirty || ambient) this.draw(now);
+    // Ambient life (twinkle, breathing, particles) keeps the loop alive, but only while it is seen,
+    // and at a gentle rate: a slow twinkle does not need sixty frames a second, and redrawing a big
+    // sky that often only spends the battery (measured: a 3,000-note frame is ~0.25s of software
+    // raster). Moves (flights, tweens) still get every frame; the focus particles get thirty.
+    const ambient = !this.reduced && this.onScreen && typeof document !== "undefined" && document.visibilityState !== "hidden";
+    const ambientDue = ambient && now - this.lastAmbient >= (this.selected ? 33 : 66);
+    if (busy || this.dirty || ambientDue) { this.draw(now); this.lastAmbient = now; }
     this.dirty = false;
     if (busy || ambient) this.raf = requestAnimationFrame(this.frame);
     else this.running = false;

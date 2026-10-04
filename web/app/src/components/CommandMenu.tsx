@@ -75,7 +75,7 @@ export function CommandMenu({ m }: { m: Model }) {
                     className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-[13px] text-fg-2 data-[selected=true]:bg-hover data-[selected=true]:text-fg">
                     <span className="size-2 shrink-0 rounded-full" style={{ background: levelColour(n.level) }} />
                     <span className="truncate">{n.title}</span>
-                    <span className="ml-auto truncate pl-3 font-mono text-[11px] text-faint">{n.path}</span>
+                    <span className="ml-auto hidden max-w-[45%] truncate pl-3 font-mono text-[11px] text-faint sm:block">{n.path}</span>
                   </Command.Item>
                 ))}
               </Command.Group>}

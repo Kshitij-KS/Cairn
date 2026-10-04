@@ -49,6 +49,7 @@ export function SkyView({ m }: { m: Model }) {
   React.useEffect(() => { engine.current?.setSelected(selected); setTip(null); }, [selected]);
 
   const tn = tip && tip.id !== selected ? m.byId.get(tip.id) : undefined;
+  const visible = React.useMemo(() => m.g.nodes.filter((n) => !hidden.has(n.level)).length, [m, hidden]);
   const W = host.current?.clientWidth || 0;
   return (
     <div ref={host} className="relative size-full overflow-hidden rounded-2xl" data-view="sky" data-selected={selected || undefined}>
@@ -65,6 +66,14 @@ export function SkyView({ m }: { m: Model }) {
           </motion.div>
         )}
       </AnimatePresence>
+      {visible === 0 && (
+        <div className="pointer-events-none absolute inset-0 grid place-items-center p-8 text-center" data-sky-empty>
+          <div>
+            <p className="text-[15px] font-medium text-fg">{m.g.nodes.length ? "Every level is hidden" : "No published notes yet"}</p>
+            <p className="mt-1 text-[13px] text-muted">{m.g.nodes.length ? "Turn a level back on in the legend above to see its stars." : "Notes appear here once the map is built from a memory that has some."}</p>
+          </div>
+        </div>
+      )}
       <div className="absolute bottom-3 left-3 z-10 flex gap-1 rounded-xl bg-panel/90 p-1 shadow-md" data-sky-controls>
         <Button size="icon-sm" variant="ghost" aria-label="Zoom in" onClick={() => engine.current?.zoomBy(1.5)}><Plus /></Button>
         <Button size="icon-sm" variant="ghost" aria-label="Zoom out" onClick={() => engine.current?.zoomBy(1 / 1.5)}><Minus /></Button>

@@ -153,5 +153,18 @@ console.log("\n=== motion ===");
   r.win.close();
 }
 
+console.log("\n=== empty sky ===");
+{
+  const { win, doc } = await boot(FIX("graph.json"));
+  const levels = [...doc.querySelectorAll("[data-legend] [data-level]")].filter((b) => !b.disabled);
+  ok("there are levels to hide", levels.length > 0, `${levels.length}`);
+  for (const b of levels) b.click();
+  await settle(win, 80);
+  ok("with every level hidden the sky says so, instead of showing an empty field", !!doc.querySelector("[data-sky-empty]") && win.__atlasSky.snapshot().stars.length === 0);
+  levels[0].click(); await settle(win, 80);
+  ok("turning one back on brings its stars and drops the message", !doc.querySelector("[data-sky-empty]") && snap(win).stars.length > 0);
+  win.close();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
