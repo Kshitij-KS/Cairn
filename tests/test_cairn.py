@@ -1,5 +1,6 @@
 """Each test builds a small git repository and runs the real command in it. python3 tests/test_cairn.py"""
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -233,6 +234,16 @@ class CairnTest(unittest.TestCase):
         self.repo.write("src/jobs/retry.py", "def retry(idempotency_key): return 1\n")
         self.repo.commit("change")
         self.assertIn(LESSON, self.repo.cairn("for", "--changed", "main").stdout)
+
+    def test_team_copy_works_from_inside_the_repository(self):
+        self.add()
+        self.assertEqual(self.repo.cairn("team").returncode, 0)
+        copy = self.repo.dir / ".claude/skills/cairn/bin/cairn"
+        self.assertTrue(os.name == "nt" or os.access(copy, os.X_OK))
+        out = subprocess.run(["sh", str(copy), "list"], cwd=self.repo.dir, capture_output=True, text=True)
+        self.assertIn(LESSON, out.stdout)
+        self.repo.cairn("team")
+        self.assertEqual((self.repo.dir / "AGENTS.md").read_text().count(".cairn/"), 1)
 
 
 if __name__ == "__main__":

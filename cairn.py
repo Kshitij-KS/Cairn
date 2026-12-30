@@ -24,6 +24,7 @@ import datetime
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from collections import defaultdict
@@ -267,6 +268,24 @@ def cmd_scan(root, _args):
     print("\n".join("  " + n[:180] for n in notes[:12]) or "  none")
 
 
+def cmd_team(root, _args):
+    """Copy the plugin into the repository, so teammates get it by pulling."""
+    here, there = Path(__file__).resolve().parent, root / ".claude" / "skills" / "cairn"
+    if here != there:
+        for part in (".claude-plugin/plugin.json", "bin", "hooks", "skills", "cairn.py", "LICENSE"):
+            src, dst = here / part, there / part
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(src, dst, dirs_exist_ok=True) if src.is_dir() else shutil.copy2(src, dst)
+    agents, line = root / "AGENTS.md", f"Hard lessons about specific files are in `{FOLDER}/`. Before you change a file, "\
+        f"search that folder for the file's name and its parent folders, and read what matches.\n"
+    old = agents.read_text(encoding="utf-8") if agents.is_file() else ""
+    if FOLDER + "/" not in old:
+        agents.write_text(old + ("\n" if old else "") + line, encoding="utf-8", newline="\n")
+    print("Claude Code: teammates get the commands and warnings when they pull and trust the folder.\n"
+          "Other agents: AGENTS.md now points them at the lessons.\n"
+          f"To share it: git add {FOLDER} .claude/skills/cairn AGENTS.md && git commit -m 'Add Cairn'")
+
+
 # --- rule 1: the hook that shows a lesson when a file is opened -------------------------------------
 
 def log_file(root):
@@ -336,7 +355,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="command", required=True)
     for name, fn, about in (("list", cmd_list, "every lesson"), ("for", cmd_for, "lessons about some files"),
                             ("check", cmd_check, "which lessons still hold"), ("add", cmd_add, "save a lesson"),
-                            ("scan", cmd_scan, "leads from the git history"),
+                            ("scan", cmd_scan, "leads from the git history"), ("team", cmd_team, "share Cairn through the repository"),
                             ("hook", cmd_hook, "called by the agent, not by people")):
         p = sub.add_parser(name, help=about)
         p.set_defaults(run=fn)
