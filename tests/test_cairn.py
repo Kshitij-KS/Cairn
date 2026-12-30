@@ -216,6 +216,16 @@ class CairnTest(unittest.TestCase):
         self.assertIn(LESSON, self.repo.opens("src/jobs/retry.py"))
         self.assertIn("HELD  broken", self.repo.cairn("check").stdout)
 
+    def test_scan_finds_reverts_repeat_fixes_and_warnings(self):
+        for n in range(3):
+            self.repo.write("src/jobs/retry.py", f"# HACK: keep this order {n}\n")
+            self.repo.commit(f"Fix retry, take {n}")
+        self.repo.git("revert", "--no-edit", "HEAD")
+        out = self.repo.cairn("scan").stdout
+        self.assertIn('Revert "Fix retry, take 2"', out)
+        self.assertIn("src/jobs/retry.py  (3 fixes)", out)
+        self.assertIn("HACK: keep this order", out)
+
     def test_changed_lists_lessons_about_the_branch(self):
         self.add()
         self.repo.commit("lesson")

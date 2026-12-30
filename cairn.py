@@ -232,6 +232,41 @@ def cmd_add(root, args):
     print(f"saved {FOLDER}/{slug}.md")
 
 
+FIX = re.compile(r"\b(fix(es|ed)?|bug|hotfix|regression|broke[n]?|workaround)\b", re.I)
+NOISE = re.compile(r"(^|/)(t|tests?|docs?|changelog|\.github)(/|\.|$)|(^|/)test_|[._]test\.|\.spec\.|\.(md|rst|lock|txt|svg|snap)$|lock\.(json|yaml)$", re.I)
+WARNING = r"\b(HACK|WORKAROUND)\b|\b([Dd]o not|[Dd]on't|DO NOT) (change|remove|reorder|edit|touch)\b"
+SCAN = 1500  # commits
+
+
+def cmd_scan(root, _args):
+    """Places in the history where the team already paid for a lesson: leads to read, not lessons."""
+    if git("rev-parse", "--is-shallow-repository", cwd=root).strip() == "true":
+        print("Note: this is a shallow clone, so most of the history is missing. `git fetch --unshallow` brings it.\n")
+    log = git("log", f"-{SCAN}", "--no-merges", "--name-only", "--format=%x00%h%x09%as%x09%s", cwd=root, ok_to_fail=True)
+    commits = [c.strip().split("\n") for c in log.split("\0") if c.strip()]
+    reverts, fixes = [], defaultdict(list)
+    for head, *files in commits:
+        files = [f for f in files if f and not NOISE.search(f)]
+        subject = head.split("\t")[2]
+        if subject.lower().startswith("revert") and files:
+            reverts.append(head)
+        elif FIX.search(subject) and not re.search(r"\b(typos?|lint|docs?)\b", subject, re.I) and len(files) <= 10:
+            for f in files:
+                fixes[f].append(head)
+    print(f"Read the last {len(commits)} commits.\n\nChanges that were taken back:")
+    print("\n".join("  " + r for r in reverts[:10]) or "  none")
+    print("\nFiles that keep needing fixes:")
+    alive = [f for f in sorted(fixes, key=lambda f: -len(fixes[f])) if len(fixes[f]) >= 3 and (root / f).is_file()]
+    for f in alive[:6]:
+        print(f"  {f}  ({len(fixes[f])} fixes)")
+        print("\n".join("    " + h for h in fixes[f][:5]))
+    if not alive:
+        print("  none")
+    print("\nWarnings left in the code:")
+    notes = [n for n in git("grep", "-nIP", WARNING, cwd=root, ok_to_fail=True).splitlines() if not NOISE.search(n.split(":")[0])]
+    print("\n".join("  " + n[:180] for n in notes[:12]) or "  none")
+
+
 # --- rule 1: the hook that shows a lesson when a file is opened -------------------------------------
 
 def log_file(root):
@@ -301,6 +336,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="command", required=True)
     for name, fn, about in (("list", cmd_list, "every lesson"), ("for", cmd_for, "lessons about some files"),
                             ("check", cmd_check, "which lessons still hold"), ("add", cmd_add, "save a lesson"),
+                            ("scan", cmd_scan, "leads from the git history"),
                             ("hook", cmd_hook, "called by the agent, not by people")):
         p = sub.add_parser(name, help=about)
         p.set_defaults(run=fn)
