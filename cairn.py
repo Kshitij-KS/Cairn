@@ -14,6 +14,7 @@ A lesson is one short fact about some files, saved as .cairn/<name>.md in the co
 Rules:
   - A lesson speaks up when a change breaks its check, and is held back once it was already broken
     before that change. Checks only read text; they never run code.
+  - A lesson that arrived on somebody else's branch is held back until it is merged.
 
 Python standard library and git only.
 """
@@ -119,18 +120,40 @@ def problem(root, lesson, commit=None):
     return "" if holds else f"no longer true: {lesson.check}"
 
 
+# --- rule 3: a lesson has to be reviewed, or yours ------------------------------------------------
+
+def trusted(root):
+    """Names of the lessons that were merged or written on this machine. Anything else is held back.
+
+    Merged means the lesson is unchanged since this branch left the remote's main branch.
+    Yours means it is uncommitted, or this machine's own reflog shows the commit being made here.
+    The author's name and email are not used, because anyone can type any name into a commit.
+    """
+    def names(*args):
+        return {Path(f).stem for f in git(*args, "--", FOLDER, cwd=root, ok_to_fail=True).splitlines()}
+
+    yours = names("ls-files", "--others", "--modified") | names("diff", "--name-only", "HEAD")
+    main = main_branch(root) if git("remote", cwd=root).strip() else "HEAD"
+    base = main and git("merge-base", "HEAD", main, cwd=root, ok_to_fail=True).strip()
+    merged = names("ls-tree", "-r", "--name-only", base) - names("diff", "--name-only", "--no-renames", base, "HEAD") if base else set()
+    actions = (line.split("\t") for line in git("log", "-g", "--format=%H%x09%gs", "HEAD", cwd=root, ok_to_fail=True).splitlines())
+    made_here = {sha for sha, action in actions if action.startswith("commit")}
+    return yours | merged | {name for name in names("ls-tree", "-r", "--name-only", "HEAD") - merged
+                             if git("log", "-1", "--format=%H", "--", f"{FOLDER}/{name}.md", cwd=root).strip() in made_here}
+
+
 def sort_out(root, lessons, base="HEAD"):
     """Split lessons into those to show, those that the changes since base broke, and those held back.
 
     A lesson that was true at base and is not true now means one of two things: the change repeats the
     old mistake, or it makes the lesson out of date. Both are worth saying at that moment.
     """
-    show, broken, held = [], [], []
+    ours, show, broken, held = trusted(root), [], [], []
     for lesson in lessons:
-        now = problem(root, lesson)
+        now = problem(root, lesson) if lesson.name in ours else "not merged yet, and not written here"
         if not now:
             show.append(lesson)
-        elif not problem(root, lesson, base):
+        elif lesson.name in ours and not problem(root, lesson, base):
             broken.append((lesson, now))
         else:
             held.append((lesson, now))
