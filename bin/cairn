@@ -1,0 +1,10 @@
+#!/bin/sh
+# Find a Python that really runs: on Windows, `python3` can be a stub that only opens the Store.
+for py in python3 python py; do
+  if "$py" -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1; then
+    exec "$py" -B "$(dirname "$0")/../cairn.py" "$@"
+  fi
+done
+[ "$1" = hook ] && exit 0
+echo "cairn: needs Python 3.9 or newer (https://www.python.org/downloads/)" >&2
+exit 2

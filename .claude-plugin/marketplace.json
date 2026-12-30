@@ -1,0 +1,7 @@
+{
+  "name": "cairn",
+  "owner": { "name": "Kshitij Singh" },
+  "plugins": [
+    { "name": "cairn", "source": "./", "description": "Your team learns each hard lesson once." }
+  ]
+}

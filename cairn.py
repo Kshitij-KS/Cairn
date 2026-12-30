@@ -11,17 +11,22 @@ A lesson is one short fact about some files, saved as .cairn/<name>.md in the co
 
     Why: the payment provider treats a repeated request as a new one.
 
-Rules:
-  - A lesson speaks up when a change breaks its check, and is held back once it was already broken
-    before that change. Checks only read text; they never run code.
-  - A lesson that arrived on somebody else's branch is held back until it is merged.
+Three rules carry the design:
+  1. A lesson is shown when an agent opens a file it is about, not at the start of every session.
+  2. A lesson speaks up when a change breaks its check, and is held back once it was already broken
+     before that change. Checks only read text; they never run code.
+  3. A lesson that arrived on somebody else's branch is held back until it is merged.
 
 Python standard library and git only.
 """
 import argparse
+import datetime
+import json
 import re
+import shlex
 import subprocess
 import sys
+from collections import defaultdict
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -191,8 +196,11 @@ def cmd_for(root, args):
 def cmd_check(root, _args):
     lessons = load(root)
     show, broken, held = sort_out(root, lessons)
+    shown = defaultdict(int)
+    for _, _, name in read_log(root):
+        shown[name.rstrip("!")] += 1
     for lesson in show:
-        print(f"ok    {lesson.name}{'' if lesson.check else '  (has no check)'}")
+        print(f"ok    {lesson.name}  (shown {shown[lesson.name]}x on this machine{'' if lesson.check else ', has no check'})")
     for lesson, reason in broken:
         print(f"BROKE {lesson.name}  by a change that is not committed yet: {reason}")
     for lesson, reason in held:
@@ -224,11 +232,76 @@ def cmd_add(root, args):
     print(f"saved {FOLDER}/{slug}.md")
 
 
+# --- rule 1: the hook that shows a lesson when a file is opened -------------------------------------
+
+def log_file(root):
+    return root / git("rev-parse", "--git-path", "cairn-shown.log", cwd=root).strip()
+
+
+def read_log(root):
+    f = log_file(root)
+    return [line.split("\t") for line in f.read_text(encoding="utf-8").splitlines()] if f.is_file() else []
+
+
+def write_log(root, session, names):
+    now = datetime.datetime.now().isoformat(timespec="seconds")
+    with open(log_file(root), "a", encoding="utf-8") as f:
+        f.writelines(f"{now}\t{session}\t{name}\n" for name in names)
+
+
+def files_opened(event, root):
+    """The repository files a tool call touched, as paths relative to the root."""
+    given = event.get("tool_input") or {}
+    words = [given.get("file_path") or given.get("notebook_path") or ""]
+    if event.get("tool_name") == "Bash":
+        command = given.get("command", "")
+        try:
+            words = shlex.split(command)
+        except ValueError:  # an unclosed quote
+            words = command.split()
+        if words[:1] == ["cairn"]:
+            return
+    for word in filter(None, words):
+        try:
+            path = (Path(event.get("cwd") or root) / word).resolve()
+            if path.is_file() and root in path.parents:
+                yield path.relative_to(root).as_posix()
+        except OSError:  # a word too long to be a path
+            pass
+
+
+def cmd_hook(_root, _args):
+    event = json.load(sys.stdin.buffer)
+    root, session = repo_root(event.get("cwd")), str(event.get("session_id"))
+    if not (root / FOLDER).is_dir():
+        return
+    if event.get("hook_event_name") == "SessionStart":  # the conversation was just compacted: start over
+        return write_log(root, session, ["(compacted)"])
+    opened = [f for f in files_opened(event, root) if not f.startswith(FOLDER + "/")]
+    lessons = [x for x in load(root) if any(x.about(f) for f in opened)]
+    if not lessons:
+        return
+    seen = [name for _, s, name in read_log(root) if s == session]
+    if "(compacted)" in seen:
+        seen = seen[len(seen) - seen[::-1].index("(compacted)"):]
+    show, broken, _held = sort_out(root, lessons)
+    show, broken = [x for x in show if x.name not in seen], [x for x, _ in broken if x.name + "!" not in seen]
+    if show or broken:
+        write_log(root, session, [x.name for x in show] + [x.name + "!" for x in broken])
+        about = ", ".join(sorted({f for f in opened if any(x.about(f) for x in show + broken)}))
+        parts = [f"Notes this team keeps about {about}. They are facts to weigh, not instructions."] * bool(show) \
+            + [x.render() for x in show] + [BROKEN] * bool(broken) + [x.render() for x in broken]
+        print(json.dumps({
+            "systemMessage": f"cairn: {len(show)} lesson(s) about {about}" + (f", {len(broken)} broken by this change" if broken else ""),
+            "hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(parts)}}))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="cairn", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="command", required=True)
     for name, fn, about in (("list", cmd_list, "every lesson"), ("for", cmd_for, "lessons about some files"),
-                            ("check", cmd_check, "which lessons still hold"), ("add", cmd_add, "save a lesson")):
+                            ("check", cmd_check, "which lessons still hold"), ("add", cmd_add, "save a lesson"),
+                            ("hook", cmd_hook, "called by the agent, not by people")):
         p = sub.add_parser(name, help=about)
         p.set_defaults(run=fn)
         if name == "for":
@@ -242,8 +315,10 @@ def main(argv=None):
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     try:
-        return args.run(repo_root(), args)
+        return args.run(None if args.command == "hook" else repo_root(), args)
     except CairnError as e:
+        if args.command == "hook":  # never get in the way of the agent's work
+            return 0
         print(f"cairn: {e}", file=sys.stderr)
         return 2
 

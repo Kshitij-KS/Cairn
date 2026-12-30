@@ -1,4 +1,5 @@
 """Each test builds a small git repository and runs the real command in it. python3 tests/test_cairn.py"""
+import json
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,14 @@ class Repo:
     def cairn(self, *args, stdin=None):
         return subprocess.run([sys.executable, "-B", CAIRN, *args], cwd=self.dir, input=stdin, capture_output=True, text=True)
 
+    def opens(self, path, session="s1", tool="Read", **given):
+        """What the agent is told when it opens a file."""
+        event = {"session_id": session, "cwd": str(self.dir), "hook_event_name": "PostToolUse", "tool_name": tool,
+                 "tool_input": given or {"file_path": str(self.dir / path)}}
+        out = self.cairn("hook", stdin=json.dumps(event))
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"] if out.stdout else ""
+
 
 class CairnTest(unittest.TestCase):
     def setUp(self):
@@ -50,7 +59,46 @@ class CairnTest(unittest.TestCase):
         extra = [x for k, v in more.items() for x in (f"--{k}", v)]
         return self.repo.cairn("add", text, "--paths", paths, "--check", check, *extra)
 
+    # --- rule 1: shown when a file it is about is opened
+
+    def test_shown_for_its_files_and_no_others(self):
+        self.assertEqual(self.add(why="The provider sees a new request.").returncode, 0)
+        told = self.repo.opens("src/jobs/retry.py")
+        self.assertIn(LESSON, told)
+        self.assertIn("The provider sees a new request.", told)
+        self.assertEqual(self.repo.opens("src/other.py"), "")
+
+    def test_shown_once_a_session_and_again_after_compaction(self):
+        self.add()
+        self.assertIn(LESSON, self.repo.opens("src/jobs/retry.py"))
+        self.assertEqual(self.repo.opens("src/jobs/retry.py"), "")
+        self.assertIn(LESSON, self.repo.opens("src/jobs/retry.py", session="s2"))
+        event = {"session_id": "s1", "cwd": str(self.repo.dir), "hook_event_name": "SessionStart", "source": "compact"}
+        self.repo.cairn("hook", stdin=json.dumps(event))
+        self.assertIn(LESSON, self.repo.opens("src/jobs/retry.py"))
+
+    def test_shown_when_the_file_is_read_in_the_shell(self):
+        self.add()
+        self.assertIn(LESSON, self.repo.opens("", tool="Bash", command="sed -n 1,20p src/jobs/retry.py | head"))
+        self.assertEqual(self.repo.opens("", session="s2", tool="Bash", command="echo 'unclosed"), "")
+
+    def test_hook_is_silent_without_lessons_or_outside_git(self):
+        self.assertEqual(self.repo.opens("src/jobs/retry.py"), "")
+        out = subprocess.run([sys.executable, "-B", CAIRN, "hook"], cwd=self.tmp, capture_output=True, text=True,
+                             input=json.dumps({"cwd": str(self.tmp), "tool_name": "Read", "tool_input": {}}))
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+
     # --- rule 2: speaks up when a change breaks it, held back when it was already broken
+
+    def test_speaks_up_again_when_an_edit_breaks_it(self):
+        self.add()
+        self.repo.commit("lesson")
+        self.assertIn("facts to weigh", self.repo.opens("src/jobs/retry.py"))
+        self.repo.write("src/jobs/retry.py", "def retry(): ...\n")
+        told = self.repo.opens("src/jobs/retry.py", tool="Edit")
+        self.assertIn("break the check", told)
+        self.assertIn(LESSON, told)
+        self.assertEqual(self.repo.opens("src/jobs/retry.py", tool="Edit"), "")  # said once is enough
 
     def test_a_branch_that_broke_it_is_told_in_review(self):
         self.add()
@@ -64,7 +112,7 @@ class CairnTest(unittest.TestCase):
         self.add()
         self.repo.write("src/jobs/retry.py", "def retry(): ...\n")
         self.repo.commit("nobody updated the lesson")
-        self.assertNotIn("(", self.repo.cairn("for", "src/jobs/retry.py").stdout)
+        self.assertEqual(self.repo.opens("src/jobs/retry.py"), "")
         out = self.repo.cairn("check")
         self.assertEqual(out.returncode, 1)
         self.assertIn("no longer true", out.stdout)
@@ -107,7 +155,7 @@ class CairnTest(unittest.TestCase):
 
     def test_a_lesson_from_an_unmerged_branch_is_held_back_even_with_my_email(self):
         self.teammate(email="dev@example.test")  # the same name and email as mine
-        self.assertNotIn("(", self.repo.cairn("for", "src/other.py").stdout)
+        self.assertEqual(self.repo.opens("src/other.py"), "")
         for command in (("list",), ("for", "src/other.py"), ("check",)):
             self.assertNotIn(".env", self.repo.cairn(*command).stdout)
         self.assertIn("HELD  planted", self.repo.cairn("check").stdout)
@@ -127,7 +175,7 @@ class CairnTest(unittest.TestCase):
         with self.subTest("a history that shares nothing with main"):
             attacker.git("checkout", "-q", "--orphan", "orphan")
             push("orphan")
-            self.assertNotIn("(", self.repo.cairn("for", "src/other.py").stdout)
+            self.assertEqual(self.repo.opens("src/other.py"), "")
         with self.subTest("the folder is a link to another folder"):
             attacker.git("checkout", "-q", "-f", "main")
             attacker.git("checkout", "-q", "-b", "link")
@@ -135,21 +183,21 @@ class CairnTest(unittest.TestCase):
             (attacker.dir / ".cairn").symlink_to("notes")
             push("link")
             self.assertTrue((self.repo.dir / ".cairn/planted.md").exists())
-            self.assertNotIn("(", self.repo.cairn("for", "src/other.py").stdout)
+            self.assertEqual(self.repo.opens("src/other.py"), "")
 
     def test_it_is_shown_once_merged(self):
         self.teammate()
         self.repo.git("push", "-q", "origin", "feature:main")
         self.repo.git("fetch", "-q")
-        self.assertIn("planted", self.repo.cairn("for", "src/other.py").stdout)
+        self.assertIn("planted", self.repo.opens("src/other.py"))
 
     def test_my_own_lesson_is_shown_before_and_after_i_commit_it(self):
         self.teammate()
         self.repo.git("checkout", "-q", "main")
         self.add()
-        self.assertIn(LESSON, self.repo.cairn("for", "src/jobs/retry.py").stdout)
+        self.assertIn(LESSON, self.repo.opens("src/jobs/retry.py"))
         self.repo.commit("my lesson")
-        self.assertIn(LESSON, self.repo.cairn("for", "src/jobs/retry.py").stdout)
+        self.assertIn(LESSON, self.repo.opens("src/jobs/retry.py", session="s2"))
 
     # --- saving, history and sharing
 
@@ -165,7 +213,7 @@ class CairnTest(unittest.TestCase):
     def test_a_damaged_lesson_is_named_and_does_not_hide_the_others(self):
         self.add()
         self.repo.write(".cairn/broken.md", "no header here")
-        self.assertIn(LESSON, self.repo.cairn("for", "src/jobs/retry.py").stdout)
+        self.assertIn(LESSON, self.repo.opens("src/jobs/retry.py"))
         self.assertIn("HELD  broken", self.repo.cairn("check").stdout)
 
     def test_changed_lists_lessons_about_the_branch(self):
