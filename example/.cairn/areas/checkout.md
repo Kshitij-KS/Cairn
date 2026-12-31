@@ -1,7 +1,7 @@
 ---
 paths: src/checkout/**
-needs: Payments, Stock
+needs: Payments, Stock, Accounts
 ---
 Checkout
 
-Turns a cart into an order. Promises that a price shown is the price charged.
+Turns a cart into an order. Promises that the price shown is the price charged.
