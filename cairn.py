@@ -466,8 +466,9 @@ def cmd_save(root, args):
     prefix = "~/" if args.me else f"~/{FOLDER}/shared/{args.to}/" if args.to else ""
     entry = Entry(f"{prefix}{FOLDER}/{KINDS[kind]}/x.md", " ".join(args.title.split()), more, split(args.paths), args.check.strip(),
                   args.source.strip(), args.area.strip(), split(args.needs), args.role.strip())
-    if not 5 <= len(entry.text) <= MAX_TITLE or len(more) > MAX_MORE[kind]:
-        raise CairnError(f"the first line takes 5 to {MAX_TITLE} characters, and the rest at most {MAX_MORE[kind]} in a {kind}")
+    shortest = 2 if kind == "area" else 5  # a part of the product may be called API
+    if not shortest <= len(entry.text) <= MAX_TITLE or len(more) > MAX_MORE[kind]:
+        raise CairnError(f"for this kind, the first line takes {shortest} to {MAX_TITLE} characters, and the rest at most {MAX_MORE[kind]}")
     if kind == "steps" and not more:
         raise CairnError("give the steps themselves with --more")
     if SECRET.search(entry.text + "\n" + more):
