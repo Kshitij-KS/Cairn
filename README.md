@@ -26,16 +26,33 @@ whether they trust the folder.
 | `/cairn:find release` | that same thing back, in any later session. Paste an error to see if it was met before |
 | `/cairn:audit some-mcp, owner/skills` | what is wrong with an MCP server, skill or plugin, before you install it |
 
-And four for the moments that need them:
+And five for the moments that need them:
 
 | When | Type | You get |
 |---|---|---|
 | you start a task | `/cairn:start add refunds` | only what this task needs, seen from your role |
 | you are about to merge | `/cairn:review` | what the branch goes against, and which areas it can break |
 | now and then | `/cairn:tidy` | what was saved and is no longer true |
+| you want to look around, or show someone new | `/cairn:map` | the whole memory as a map in your browser |
 | once | `/cairn:setup` | the first map and lessons |
 
 Most of the time you type nothing. When an agent opens a file, it is told what the team knows about that file.
+
+## See it
+
+`/cairn:map` opens the whole memory as one page that you can click through.
+
+![A map of a made-up shop. Eight stones, one for each part of the product, rest on each other. Small lights around each stone are what the team knows about it.](example/map.png)
+
+- **Each stone is a part of your product.** It rests on the parts below it.
+- **Each light is something somebody learned:** what was decided, what to watch out for, how to do it, what is good to know.
+- **Press a stone** and it opens: what it is, and everything known about it, in plain words.
+- **Press "What if this changes?"** and see what it can reach, and what to check first.
+- Search for a word, read it as an engineer or as a product manager, or watch it grow from the first day.
+
+It is one file that works without internet and sends nothing. `cairn map --team --out map.html` makes one to
+hand to someone, without what only you can see. It holds the notes themselves, so treat it like them.
+[`example/map.html`](example/map.html) is the made-up shop above: download it and open it.
 
 ## What is saved, and where
 
@@ -163,6 +180,6 @@ and cost over 20% more, which is why Cairn gives an agent a few lines at the mom
 ## Development
 
 `python3 tests/test_cairn.py` and `python3 tests/test_audit.py`. No packages to install. The memory is
-`cairn.py`, the audit is `audit.py`. Version 1, a much larger design, is still the `main` branch.
+`cairn.py`, the audit is `audit.py`, the map is `map.html`. Version 1, a much larger design, is still the `main` branch.
 
 Apache-2.0.

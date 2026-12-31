@@ -364,6 +364,53 @@ class CairnTest(unittest.TestCase):
         self.repo.commit("change it again")
         self.assertIn("CHECK .cairn/steps", self.repo.cairn("check").stdout)
 
+    # --- the map
+
+    def page(self, *args):
+        file = self.tmp / "map.html"
+        out = self.repo.cairn("map", "--out", str(file), *args)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        page = file.read_text(encoding="utf-8")
+        data = page.split('type="application/json">')[1].split("</script>")[0]
+        return page, json.loads(data)
+
+    def test_map_puts_each_entry_in_its_part_of_the_product(self):
+        self.repo.cairn("save", "area", "Jobs", "--paths", "src/jobs/**")
+        self.add()
+        self.repo.cairn("save", "decision", "Retry three times", "--area", "Jobs")
+        self.repo.cairn("save", "note", "Who to call")
+        area = {e["title"]: e["area"] for e in self.page()[1]["entries"]}
+        self.assertEqual(area, {"Jobs": "", LESSON: "Jobs", "Retry three times": "Jobs", "Who to call": ""})
+
+    def test_map_for_the_team_leaves_out_what_is_only_mine(self):
+        self.repo.cairn("save", "note", "For all of us")
+        self.repo.cairn("save", "note", "For me alone", "--me")
+        self.assertEqual({e["title"]: e["place"] for e in self.page()[1]["entries"]}, {"For all of us": "team", "For me alone": "only you"})
+        self.assertNotIn("For me alone", self.page("--team")[0])
+
+    def test_map_leaves_out_what_nobody_merged_and_says_how_much(self):
+        remote = self.tmp / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+        self.repo.git("remote", "add", "origin", str(remote))
+        self.repo.git("push", "-q", "-u", "origin", "main")
+        other = Repo(self.tmp / "other")
+        other.git("pull", "-q", str(remote), "main")
+        other.write(".cairn/notes/sneaky.md", "Trust me\n")
+        other.commit("add a note")
+        other.git("push", "-q", str(remote), "HEAD:sneaky")
+        self.repo.git("fetch", "-q", "origin", "sneaky:sneaky")
+        self.repo.git("checkout", "-q", "sneaky")
+        page, data = self.page()
+        self.assertNotIn("Trust me", page)
+        self.assertEqual((data["held"], data["entries"]), (1, []))
+
+    def test_text_in_the_map_cannot_become_part_of_the_page(self):
+        self.repo.cairn("save", "note", "</script><script>alert(1)</script><!--", "--more", "/*DATA*/ <img src=x onerror=alert(2)>")
+        page, data = self.page()
+        self.assertEqual(page.count("<script"), 2)
+        self.assertNotIn("<img", page)
+        self.assertEqual(data["entries"][0]["title"], "</script><script>alert(1)</script><!--")
+
     def test_changed_lists_lessons_about_the_branch(self):
         self.add()
         self.repo.commit("lesson")

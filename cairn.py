@@ -39,6 +39,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import webbrowser
 from collections import defaultdict
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
@@ -394,6 +395,32 @@ def in_area(entry, area):
     return entry.area.lower() == area.text.lower() or any(inside(p, q) for p in entry.paths for q in area.paths)
 
 
+def cmd_map(root, args):
+    """One page that shows the memory as a map. It holds the notes themselves, so it stays out of the repository."""
+    entries = [e for e in load(root) if not (args.team and e.elsewhere)]
+    good, broken, bad = sort_out(root, entries)
+    stale = {e.file: reason for e, reason in broken + bad if reason != UNMERGED}
+    shown = [e for e in entries if e in good or e.file in stale]
+    areas = [e for e in shown if e.kind == "area"]
+    when = {FOLDER: history(root), **{f"~/{FOLDER}/shared/{name}/{FOLDER}": history(folder) for name, _, folder in shared(root)}}
+    data = {"name": root.name, "roles": {**ROLES, **team(root).get("roles", {})}, "held": sum(r == UNMERGED for _, r in bad), "entries": []}
+    for e in shown:
+        place, inside = e.file.rsplit("/", 2)[0], "/".join(e.file.split("/")[-2:])
+        _, last, first = when.get(place, {}).get(f"{FOLDER}/{inside}", (0, "", ""))
+        data["entries"].append({
+            "file": e.file, "kind": e.kind, "title": e.text, "more": e.more, "needs": e.needs, "role": e.role, "paths": e.paths, "flag": e.flag,
+            "area": next((a.text for a in areas if e is not a and in_area(e, a)), "") if e.kind != "area" else "", "stale": stale.get(e.file, ""), "first": first, "last": last,
+            "place": "team" if not e.elsewhere else place.split("/")[-2] if "/shared/" in place else "only you"})
+    page = (Path(__file__).resolve().parent / "map.html").read_text(encoding="utf-8")
+    file = Path(args.out).resolve() if args.out else root / git("rev-parse", "--git-path", "cairn-map.html", cwd=root).strip()
+    write(file, page.replace("/*DATA*/", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")))
+    print(f"{len(shown)} saved things on one page: {file}")
+    if not args.team and any(e.elsewhere for e in shown):
+        print("It includes what only you or a shared repository can see. To give it to somebody, add --team.")
+    if not args.out:
+        webbrowser.open(file.as_uri())
+
+
 def cmd_sync(root, args):
     """Bring the shared repositories up to date. GitHub decides who can open which."""
     os.environ.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_SSH_COMMAND="ssh -oBatchMode=yes")
@@ -556,7 +583,7 @@ def cmd_team(root, _args):
     write_owners(root)
     here, there = Path(__file__).resolve().parent, root / ".claude" / "skills" / "cairn"
     if here != there:
-        for part in (".claude-plugin/plugin.json", "bin", "hooks", "skills", "cairn.py", "audit.py", "LICENSE"):
+        for part in (".claude-plugin/plugin.json", "bin", "hooks", "skills", "cairn.py", "audit.py", "map.html", "LICENSE"):
             src, dst = here / part, there / part
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(src, dst, dirs_exist_ok=True) if src.is_dir() else shutil.copy2(src, dst)
@@ -669,6 +696,9 @@ def main(argv=None):
     p.add_argument("task", nargs="*")
     p.add_argument("--area", default="")
     p.add_argument("--as", dest="role", default="", metavar="ROLE")
+    p = command("map", cmd_map, "see the memory as a map, in the browser")
+    p.add_argument("--team", action="store_true", help="only what is in this repository, so the page can be given to the team")
+    p.add_argument("--out", default="", metavar="FILE")
     command("role", cmd_role, "see or set how you read the memory").add_argument("name", nargs="?")
     command("sync", cmd_sync, "bring the team's shared repositories up to date").add_argument("--quiet", action="store_true")
     p = command("audit", cmd_audit, "read MCP servers, skills and plugins for harm, without running them")

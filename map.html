@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Memory map</title>
+<style>
+:root { color-scheme: dark; --night: #12181c; --panel: #1a2226; --line: #34424a; --ink: #f1f3ef; --soft: #b3bfc2; --stone: #d5d8d0;
+  --decision: #ffd166; --lesson: #ff8f66; --steps: #63d2a8; --note: #a9c1ff; --alert: #ff5d73; --area: var(--stone) }
+* { box-sizing: border-box; min-width: 0 }
+html, body { height: 100%; margin: 0 }
+body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 400px; background: var(--night); color: var(--ink); font: 16px/1.5 system-ui, "Segoe UI", Roboto, sans-serif }
+header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; padding: 14px 20px; border-bottom: 1px solid var(--line) }
+h1 { margin: 0; font-size: 20px; line-height: 1.2 } h2 { margin: 0 0 6px; font-size: 26px; line-height: 1.15 } h3 { margin: 26px 0 8px; font-size: 15px }
+header p { margin: 0; flex: 1 1 260px; color: var(--soft); font-size: 14px }
+button, input, select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-height: 44px; padding: 6px 14px }
+button { cursor: pointer } button:hover { border-color: var(--soft) } input { width: 220px }
+:focus-visible { outline: 3px solid var(--note); outline-offset: 2px }
+label { font-size: 14px; color: var(--soft) }
+main { position: relative; overflow: hidden }
+#sky { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab }
+aside { overflow-y: auto; padding: 22px 22px 60px; border-left: 1px solid var(--line); background: var(--panel); overflow-wrap: anywhere }
+aside p { margin: 0 0 12px } .soft { color: var(--soft); font-size: 14px }
+aside button { min-height: 38px; padding: 4px 12px; font-size: 14px; background: none; margin: 0 6px 6px 0 }
+aside button.main { background: var(--stone); color: #14191c; border-color: var(--stone); font-weight: 600 }
+.row { display: block; width: 100%; text-align: left; margin: 0; padding: 10px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; font-size: 16px }
+.row small, details small { display: block; color: var(--soft); font-size: 13px }
+details { border-top: 1px solid var(--line) } summary { cursor: pointer; padding: 10px 0; list-style: none; display: flex; gap: 10px } summary::-webkit-details-marker { display: none }
+details > div { padding: 0 0 14px 22px } details[open] summary { font-weight: 600 }
+code { background: #0e1417; padding: 1px 5px; border-radius: 4px; font-size: .9em }
+.mark { flex: none; width: 12px; height: 12px; margin-top: 6px; background: var(--c) }
+.mark.decision { transform: rotate(45deg) } .mark.note { border-radius: 50% } .mark.lesson { clip-path: polygon(50% 0, 100% 100%, 0 100%) } .mark.steps { border-radius: 2px }
+.alert { border-left: 3px solid var(--alert); padding-left: 12px; margin: 0 0 12px }
+.tools { position: absolute; left: 14px; bottom: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; right: 14px; pointer-events: none } .tools > * { pointer-events: auto }
+#time { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 0 12px 0 0 } #time button { border: 0 } #when { width: 130px; padding: 0; min-height: 0; accent-color: var(--stone) }
+.key { position: absolute; left: 16px; top: 12px; right: 16px; display: flex; flex-wrap: wrap; gap: 2px 18px; font-size: 14px; color: var(--soft); pointer-events: none } .key > span { display: inline-flex; gap: 8px; background: rgb(18 24 28 / .75); border-radius: 4px }
+.system, .star, .link { transition: opacity .35s } .star { cursor: pointer; transition: transform .55s cubic-bezier(.22, 1, .36, 1), opacity .35s }
+.stone { cursor: pointer } .stone text { font-weight: 650; font-size: 17px; fill: #14191c; text-anchor: middle } .stone path.edge { fill: none; stroke: #fff; stroke-opacity: .55; stroke-width: 1.5 }
+.stone:hover path.edge, .stone:focus path.edge { stroke-opacity: 1; stroke-width: 3 } .stone:focus, .star:focus { outline: none } .star:focus .shape { stroke: #fff; stroke-width: 2.5 }
+.ring { fill: none; stroke: var(--line); stroke-width: 1 } .link { fill: none; stroke: #82949b; stroke-width: 1.6 }
+.glow { opacity: .45 } .star:hover .glow, .star:focus .glow { opacity: 1 } .shape { fill: var(--c) } .mine .shape { fill-opacity: .15; stroke: var(--c); stroke-width: 2 } .warn { fill: none; stroke: var(--alert); stroke-width: 2.5 }
+.name { font-size: 13px; fill: var(--ink); opacity: 0; transition: opacity .3s; pointer-events: none } .open .name { opacity: 1; transition-delay: .25s }
+.head { font-size: 13px; font-weight: 650; opacity: 0; transition: opacity .3s } .open .head { opacity: 1; transition-delay: .25s }
+.dim { opacity: .14 } .far-off { opacity: .04 } .hidden { opacity: 0; pointer-events: none } .hit .edge { stroke: var(--alert); stroke-opacity: 1; stroke-width: 4 } .link.hit { stroke: var(--alert); stroke-width: 3; stroke-dasharray: 7 7; animation: run 1s linear infinite }
+.far { font-size: 13px; fill: var(--soft); text-anchor: middle }
+@keyframes run { to { stroke-dashoffset: 14 } }
+@media (max-width: 860px) { html, body { height: auto } body { display: block } main { position: sticky; top: 0; z-index: 1; height: 56vh; min-height: 330px; background: var(--night); border-bottom: 1px solid var(--line) } aside { border-left: 0; border-top: 1px solid var(--line); padding: 20px 16px 60px } header { padding: 12px 16px } header button, select { padding: 6px 10px; font-size: 14px } .key { font-size: 12px; gap: 0 12px; left: 12px; top: 8px } input { width: 100% } #search { flex: 1 1 100% } #time { display: none } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1><p id="summary"></p>
+  <label id="search"><input id="find" type="search" placeholder="Search, or type a task" aria-label="Search the memory, or type a task"></label>
+  <label>Read as <select id="role"></select></label>
+  <button id="attention"></button>
+</header>
+<main>
+  <svg id="sky" role="group" aria-label="Map of the parts of the product and what is known about each"></svg>
+  <div class="key" id="key"></div>
+  <div class="tools"><button id="home">See everything</button>
+    <div id="time"><button id="play">Watch it grow</button><input id="when" type="range" aria-label="Show the memory as it was on a day"><span class="soft" id="day"></span></div></div>
+</main>
+<aside id="panel" aria-live="polite"></aside>
+<script id="data" type="application/json">/*DATA*/</script>
+<script>
+{
+const D = JSON.parse(document.getElementById('data').textContent), $ = id => document.getElementById(id)
+const KINDS = { decision: 'Decided', lesson: 'Watch out', steps: 'How to', note: 'Good to know' }
+const all = D.entries, areas = all.filter(e => e.kind === 'area'), notes = all.filter(e => e.kind !== 'area')
+const byName = new Map(areas.map(a => [a.title.toLowerCase(), a])), byFile = new Map(all.map(e => [e.file, e]))
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`
+const list = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names.at(-1)
+const short = (text, n = 26) => text.length > n ? text.slice(0, n - 1).trimEnd() + '…' : text
+let state = { view: 'home' }, role = ''
+
+// --- small helpers. Every text goes in as text, never as HTML, because notes are written by many people.
+function el(tag, props = {}, ...kids) {
+  const svg = ['g', 'path', 'circle', 'ellipse', 'text', 'rect', 'title', 'radialGradient', 'stop'].includes(tag)
+  const node = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag)
+  for (const [k, v] of Object.entries(props)) k.startsWith('on') ? node.addEventListener(k.slice(2), v) : k === 'style' ? node.style.cssText = v : v !== false && node.setAttribute(k, v === true ? '' : v)
+  node.append(...kids.filter(k => k !== '' && k != null)); return node
+}
+const inline = text => text.split(/(`[^`]+`)/).map(t => t.length > 2 && t[0] === '`' ? el('code', {}, t.slice(1, -1)) : t)
+const prose = text => text.split(/\n\s*\n/).flatMap(block => block.replace(/\n(?!\s*(\d+[.)]|[-*]) )/g, ' ').split('\n')).filter(Boolean).map(line => el('p', {}, ...inline(line.replace(/^#+ /, '')))) 
+const pressable = (label, act) => ({ tabindex: 0, role: 'button', 'aria-label': label, onclick: act, onkeydown: e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), act()) })
+const color = kind => `--c: var(--${kind})`
+
+// --- where everything stands. A part rests on the parts that it needs, so what holds the most up is at the bottom.
+const needs = a => a.needs.map(n => byName.get(n.toLowerCase())).filter(Boolean), users = a => areas.filter(b => needs(b).includes(a))
+const depth = new Map(), rank = (a, path = []) => { if (path.includes(a)) return 0; if (!depth.has(a)) depth.set(a, Math.max(-1, ...needs(a).map(n => rank(n, [...path, a]))) + 1); return depth.get(a) }
+const seeded = text => { let h = 7; for (const c of text) h = Math.imul(h, 31) + c.codePointAt(0) | 0; return () => (h = Math.imul(h ^ h >>> 15, 0x2c1b3c6d) + 1 | 0, (h >>> 0) / 2 ** 32) }
+function along(rx, ry, n, turn) { // n points at equal distance along an ellipse
+  const pts = [...Array(181)].map((_, i) => { const t = turn + i / 180 * 2 * Math.PI; return [rx * Math.cos(t), ry * Math.sin(t)] }), run = [0]
+  for (let i = 1; i < 181; i++) run.push(run[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]))
+  return [...Array(n)].map((_, k) => pts[run.findIndex(r => r >= k / n * run[180])])
+}
+for (const a of areas) {
+  a.notes = Object.keys(KINDS).flatMap(k => notes.filter(e => e.kind === k && e.area === a.title)); a.w = Math.max(46, short(a.title).length * 5.2 + 16); a.h = 28
+  let left = [...a.notes], rx = a.w + 20, ry = a.h + 20; a.rings = []
+  while (left.length) { const fits = Math.floor(Math.PI * (rx + ry) / 21), part = left.splice(0, fits); a.rings.push([rx, ry]); along(rx, ry, part.length, -Math.PI / 2 + a.rings.length).forEach((p, i) => part[i].at = p); rx += 21; ry += 21 }
+  a.rx = rx; a.ry = ry
+}
+const loose = notes.filter(e => !byName.has((e.area || '').toLowerCase()))
+let world; const GAP = 22
+function arrange(ratio) {
+  const levels = []; for (const a of areas) (levels[rank(a)] ||= []).push(a)
+  let best
+  for (let wide = 340; wide < 4000; wide *= 1.18) {
+    const rows = []; for (const level of levels.filter(Boolean)) { let row = [], w = 0; for (const a of level) { if (row.length && w + 2 * a.rx + GAP > wide) rows.push(row), row = [], w = 0; row.push(a); w += 2 * a.rx + GAP } rows.push(row) }
+    const w = Math.max(300, ...rows.map(r => r.reduce((s, a) => s + 2 * a.rx + GAP, 0))), h = rows.reduce((s, r) => s + 2 * Math.max(...r.map(a => a.ry)) + GAP, 0) + 80
+    const fit = Math.min(ratio * 1000 / w, 1000 / h); if (!best || fit > best.fit) best = { fit, rows, w, h }
+  }
+  let y = 0
+  for (const row of best?.rows || []) {
+    row.sort((a, b) => mean(a) - mean(b)); const tall = Math.max(...row.map(a => a.ry)), total = row.reduce((s, a) => s + 2 * a.rx + GAP, 0); let x = -total / 2
+    for (const a of row) { a.x = x + a.rx + GAP / 2; a.y = y - tall + (row.length > 1 ? (seeded(a.title)() - .5) * 26 : 0); x += 2 * a.rx + GAP }
+    y -= 2 * tall + GAP
+  }
+  const w = Math.max(640 * Math.min(1, ratio), best?.w || 0), per = Math.max(6, Math.floor(w / 26)); loose.forEach((e, i) => e.spot = [(i % per - (Math.min(per, loose.length) - 1) / 2) * 24, 62 + Math.floor(i / per) * 24])
+  world = [-w / 2 - 20, y - 36, w + 40, -y + 36 + (loose.length ? 84 + Math.floor(loose.length / per) * 24 : 16)]
+}
+const mean = a => { const n = needs(a).filter(b => b.x != null); return n.length ? n.reduce((s, b) => s + b.x, 0) / n.length : a.title.length % 3 - 1 }
+
+// --- drawing
+const sky = $('sky'), back = el('g'), links = el('g'), front = el('g')
+function star(e) {
+  const s = 6.5, shape = { decision: el('rect', { x: -s * .85, y: -s * .85, width: s * 1.7, height: s * 1.7, transform: 'rotate(45)' }), lesson: el('path', { d: `M0 ${-s * 1.15}L${s * 1.15} ${s * .85}H${-s * 1.15}Z` }), steps: el('rect', { x: -s * .9, y: -s * .9, width: s * 1.8, height: s * 1.8, rx: 1.5 }), note: el('circle', { r: s }) }[e.kind]
+  shape.classList.add('shape')
+  e.node = el('g', { class: 'star' + (e.place === 'only you' ? ' mine' : ''), style: color(e.kind), ...pressable(`${KINDS[e.kind]}: ${e.title}`, () => go({ view: 'area', area: areaOf(e), open: e })) },
+    el('circle', { class: 'glow', r: 20, fill: `url(#glow-${e.kind})` }), e.flag || e.stale ? el('circle', { class: 'warn', r: 11 }) : '', shape, e.label = el('text', { class: 'name', y: 4.5 }), el('title', {}, e.title))
+  return e.node
+}
+const areaOf = e => byName.get((e.area || '').toLowerCase())
+function draw() {
+  arrange(sky.clientWidth / Math.max(1, sky.clientHeight)); back.replaceChildren(...Object.keys(KINDS).map(k => el('radialGradient', { id: 'glow-' + k }, el('stop', { 'stop-color': `var(--${k})` }), el('stop', { offset: 1, 'stop-color': `var(--${k})`, 'stop-opacity': 0 })))); links.replaceChildren(); front.replaceChildren()
+  const r = seeded('sky'), [x, y, w, h] = world
+  for (let i = 0; i < 420; i++) back.append(el('circle', { cx: x - w + r() * 3 * w, cy: y - h + r() * 2.7 * h, r: .5 + r() ** 3 * 1.6, fill: '#fff', opacity: .15 + r() * .5 }))
+  back.append(el('path', { d: `M${x - 3 * w} 34C${x} 18 ${x + w * .3} 40 ${x + w * .6} 26S${x + 2 * w} 44 ${x + 4 * w} 24V${8 * h}H${x - 3 * w}Z`, fill: '#1d282d' }))
+  for (const a of areas) for (const n of needs(a)) {
+    const m = (a.y + n.y) / 2, at = (t, b) => { const u = 1 - t, c = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]; return [c[0] * a.x + c[1] * (a.x + b) + c[2] * (n.x + b) + c[3] * n.x, c[0] * a.y + (c[1] + c[2]) * m + c[3] * n.y] }
+    const free = b => areas.every(s => s === a || s === n || [...Array(21)].every((_, i) => { const [x, y] = at(i / 20, b); return Math.abs(x - s.x) > s.w + 14 || Math.abs(y - s.y) > s.h + 14 }))
+    const b = areas.length > 80 ? 0 : [0, 90, -90, 180, -180, 280, -280, 400, -400].find(free) || 0 // the first bend that crosses no other stone
+    const line = el('path', { class: 'link', d: `M${a.x} ${a.y}C${a.x + b} ${m} ${n.x + b} ${m} ${n.x} ${n.y}` }); line.ends = [a, n]; links.append(line)
+  }
+  for (const a of areas) {
+    const rand = seeded(a.title), p = [...Array(12)].map((_, i) => { const t = i / 12 * 2 * Math.PI, k = .95 + rand() * .09, c = Math.cos(t), s = Math.sin(t); return [Math.sign(c) * Math.abs(c) ** .72 * a.w * k, Math.sign(s) * Math.abs(s) ** .72 * a.h * k] })
+    const mid = (i, j) => [(p[i % 12][0] + p[j % 12][0]) / 2, (p[i % 12][1] + p[j % 12][1]) / 2], d = 'M' + mid(11, 0) + p.map((q, i) => `Q${q} ${mid(i, i + 1)}`).join('') + 'Z'
+    a.stone = el('g', { class: 'stone', ...pressable(`${a.title}: ${plural(a.notes.length, 'thing')} known`, () => go({ view: 'area', area: a })) }, el('path', { d, fill: '#8f9892', transform: 'translate(0 4)' }), el('path', { d, fill: '#d5d8d0' }), el('path', { d, class: 'edge' }), a.flag || a.stale ? el('path', { d, class: 'warn' }) : '', el('text', { y: 6 }, short(a.title)), el('title', {}, a.title))
+    a.node = el('g', { class: 'system', transform: `translate(${a.x} ${a.y})` }, ...a.rings.map(([rx, ry]) => el('ellipse', { class: 'ring', rx, ry })), a.stone, ...a.notes.map(star),
+      ...(a.heads = Object.entries(KINDS).filter(([k]) => a.notes.some(e => e.kind === k)).map(([k, t]) => { const h = el('text', { class: 'head', fill: `var(--${k})` }, t); h.kind = k; return h })))
+    front.append(a.node)
+  }
+  if (loose.length) front.append(el('text', { class: 'far', y: 40 }, 'About the whole product'))
+  front.append(...loose.map(star)); sky.replaceChildren(back, links, front); paint(true)
+}
+function spread(a, open) { // take one part apart: every star steps out to a row with its name
+  const rows = { '-1': 0, 1: 0 }, side = k => k === 'decision' || k === 'note' ? -1 : 1, start = {}
+  for (const s of [-1, 1]) { const mine = a.notes.filter(e => side(e.kind) === s), kinds = new Set(mine.map(e => e.kind)).size; start[s] = -(mine.length * 24 + kinds * 34) / 2 + 20 }
+  for (const [k] of Object.entries(KINDS)) {
+    const s = side(k), group = a.notes.filter(e => e.kind === k), head = a.heads.find(h => h.kind === k)
+    if (!group.length) continue
+    if (head) { head.setAttribute('x', s * (a.w + 48)); head.setAttribute('y', start[s] + 4); head.setAttribute('text-anchor', s < 0 ? 'end' : 'start'); start[s] += 26 }
+    for (const e of group) { e.out = [s * (a.w + 54), start[s]]; e.label.setAttribute('x', s * 15); e.label.setAttribute('text-anchor', s < 0 ? 'end' : 'start'); e.label.textContent = short(e.title, 40); start[s] += 24 }
+    start[s] += 8
+  }
+  a.node.classList.toggle('open', open); return open ? [a.w + 54 + 300, Math.max(a.h + 40, ...a.notes.map(e => Math.abs(e.out[1]) + 40))] : [a.rx + 30, a.ry + 40]
+}
+
+// --- the camera
+let view = null, flight = 0
+function look(to, fast) {
+  const box = [...to], tall = Math.max(1, sky.clientHeight), ratio = sky.clientWidth / tall, spare = Math.min(.3, 120 / tall)
+  box[1] -= box[3] * spare * .4; box[3] *= 1 + spare // room for the key above and the buttons below
+  if (box[2] / box[3] < ratio) { const w = box[3] * ratio; box[0] -= (w - box[2]) / 2; box[2] = w } else { const h = box[2] / ratio; box[1] -= (h - box[3]) / 2; box[3] = h }
+  cancelAnimationFrame(flight); const from = view, t0 = performance.now()
+  if (!from || fast || calm) { view = box; return sky.setAttribute('viewBox', view.join(' ')) }
+  const step = now => { const t = Math.min(1, (now - t0) / 650), k = 1 - (1 - t) ** 4; view = from.map((v, i) => v + (box[i] - v) * k); sky.setAttribute('viewBox', view.join(' ')); if (t < 1) flight = requestAnimationFrame(step) }
+  flight = requestAnimationFrame(step)
+}
+function zoom(k, cx, cy) { cancelAnimationFrame(flight); const w = Math.min(world[2] * 3, Math.max(120, view[2] * k)); k = w / view[2]; view = [cx - (cx - view[0]) * k, cy - (cy - view[1]) * k, w, view[3] * k]; sky.setAttribute('viewBox', view.join(' ')) }
+const toWorld = (x, y) => { const r = sky.getBoundingClientRect(); return [view[0] + (x - r.left) / r.width * view[2], view[1] + (y - r.top) / r.height * view[3]] }
+sky.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * .0016), ...toWorld(e.clientX, e.clientY)) }, { passive: false })
+const fingers = new Map(); let moved = 0
+sky.addEventListener('pointerdown', e => { fingers.set(e.pointerId, [e.clientX, e.clientY]); if (fingers.size === 1) moved = 0 })
+addEventListener('pointermove', e => {
+  if (!fingers.has(e.pointerId)) return
+  const old = [...fingers.values()], before = fingers.get(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); const now = [...fingers.values()], k = view[2] / sky.clientWidth
+  moved += Math.hypot(e.clientX - before[0], e.clientY - before[1]); if (moved < 6) return
+  cancelAnimationFrame(flight)
+  if (now.length === 2) { const gap = p => Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]); zoom(gap(old) / Math.max(1, gap(now)), ...toWorld((now[0][0] + now[1][0]) / 2, (now[0][1] + now[1][1]) / 2)) }
+  else { view[0] -= (e.clientX - before[0]) * k; view[1] -= (e.clientY - before[1]) * k; sky.setAttribute('viewBox', view.join(' ')) }
+})
+for (const end of ['pointerup', 'pointercancel']) addEventListener(end, e => fingers.delete(e.pointerId))
+sky.addEventListener('click', e => { if (moved >= 6) { e.stopPropagation(); moved = 0 } else if (e.target === sky || back.contains(e.target)) go({ view: 'home' }) }, true)
+
+// --- what is lit, for the thing being looked at
+const reads = e => !role || D.roles[role].includes(e.kind) && (!e.role || e.role === role) || e.role === role
+const known = e => !until || !e.first || e.first <= until
+let until = ''
+function reach(a) { const steps = []; let edge = [a]; const seen = new Set(edge); while ((edge = areas.filter(b => !seen.has(b) && needs(b).some(n => edge.includes(n)))).length) { edge.forEach(b => seen.add(b)); steps.push(edge) } return steps }
+const words = text => (text.toLowerCase().match(/[\p{L}\p{N}_./]+/gu) || []).filter(w => w.length > 2 && !['the', 'how', 'for', 'and', 'our', 'what', 'did', 'was'].includes(w))
+function matches(text) {
+  const w = words(text), score = e => w.reduce((s, x) => s + 3 * `${e.title} ${e.file}`.toLowerCase().includes(x) + `${e.more} ${e.area || ''} ${e.paths.join(' ')}`.toLowerCase().includes(x), 0)
+  return all.map(e => [score(e), e]).filter(x => x[0]).sort((a, b) => b[0] - a[0]).map(x => x[1])
+}
+function paint(fast) {
+  const { area, view: v } = state, wide = sky.clientWidth > 620, hits = v === 'reach' ? new Set(reach(area).flat()) : null
+  const lit = v === 'search' ? new Set(state.found) : v === 'attention' ? new Set(all.filter(e => e.flag || e.stale)) : null
+  const open0 = v === 'area' && !!area && wide && area.notes.length > 0 && area.notes.length < 40; let box = world
+  for (const a of areas) {
+    const open = v === 'area' && a === area && wide && a.notes.length > 0 && a.notes.length < 40, size = spread(a, open)
+    if (v === 'area' && a === area) box = [a.x - size[0], a.y - size[1], 2 * size[0], 2 * size[1]]
+    a.notes.forEach(e => { const p = open ? e.out : e.at; e.node.style.transform = `translate(${p[0]}px, ${p[1]}px)` })
+    const near = v === 'area' && (needs(area || a).includes(a) || users(area || a).includes(a))
+    a.node.classList.toggle('dim', v === 'area' && !!area && a !== area && !near || v === 'reach' && a !== area && !hits.has(a) || !!lit && !lit.has(a) && !a.notes.some(e => lit.has(e)))
+    a.node.classList.toggle('far-off', open0 && a !== area && Math.abs(a.y - area.y) < Math.max(area.ry, ...area.notes.map(e => Math.abs(e.out?.[1] || 0))) + a.ry); a.node.classList.toggle('hidden', !known(a)); a.stone.classList.toggle('hit', !!hits?.has(a))
+  }
+  for (const e of notes) { e.node.classList.toggle('dim', !reads(e) || !!lit && !lit.has(e)); e.node.classList.toggle('hidden', !known(e)) }
+  loose.forEach(e => e.node.style.transform = `translate(${e.spot[0]}px, ${e.spot[1]}px)`)
+  for (const l of links.children) { const [a, b] = l.ends, on = hits && (a === area || hits.has(a)) && (b === area || hits.has(b)); l.classList.toggle('hit', !!on); l.classList.toggle('dim', !on && (v !== 'home' && !(v === 'area' && (a === area || b === area)))); l.classList.toggle('hidden', !known(a) || !known(b)) }
+  look(box, fast)
+}
+
+// --- the words beside the map
+const link = a => el('button', { onclick: () => go({ view: 'area', area: a }) }, a.title)
+const mark = kind => el('span', { class: 'mark ' + kind, style: color(kind) })
+const warnings = e => [e.flag && `This may be out of date. ${e.flag}.`, e.stale && `This no longer matches the code: ${e.stale}.`].filter(Boolean).map(t => el('p', { class: 'alert' }, t))
+const meta = e => [e.place !== 'team' && (e.place === 'only you' ? 'Only you can see this' : `From ${e.place}`), e.last && `last changed ${e.last}`, e.file].filter(Boolean).join(', ')
+function card(e, open) {
+  return el('details', { open: open === e }, el('summary', {}, mark(e.kind), el('span', {}, e.title, e.flag || e.stale ? el('small', {}, 'May be out of date') : '')), el('div', {}, ...warnings(e), ...prose(e.more), el('small', {}, meta(e))))
+}
+const PANEL = {
+  home: () => [el('h2', {}, 'Start here'), el('p', {}, areas.length ? 'Pick a part of the product, here or on the map. You will see what it is, what was decided about it, and what to watch out for.' : 'No parts are mapped yet. Run /cairn:setup and it drafts the map from your code.'),
+    ...[...areas].sort((a, b) => a.title.localeCompare(b.title)).map(a => el('button', { class: 'row', onclick: () => go({ view: 'area', area: a }) }, a.title, el('small', {}, `${a.more.split(/(?<=[.!?])\s/)[0].replace(/\n/g, ' ')}`))),
+    ...(loose.length ? [el('h3', {}, 'About the whole product'), ...loose.filter(reads).map(e => card(e))] : [])],
+  area: ({ area: a, open }) => !a ? [el('h2', {}, 'About the whole product'), ...loose.map(e => card(e, open))] : [el('h2', {}, a.title), ...warnings(a), ...prose(a.more),
+    needs(a).length ? el('p', {}, el('span', { class: 'soft' }, 'Rests on '), ...needs(a).map(link)) : '', users(a).length ? el('p', {}, el('span', { class: 'soft' }, 'Holds up '), ...users(a).map(link)) : '',
+    users(a).length ? el('p', {}, el('button', { class: 'main', onclick: () => go({ view: 'reach', area: a }) }, 'What if this changes?')) : '',
+    ...Object.entries(KINDS).sort(([x], [y]) => role ? D.roles[role].includes(y) - D.roles[role].includes(x) : 0).flatMap(([k, t]) => { const some = a.notes.filter(e => e.kind === k && known(e)); return some.length ? [el('h3', {}, t), ...some.map(e => card(e, open))] : [] }),
+    a.notes.length ? '' : el('p', { class: 'soft' }, 'Nothing is saved about this part yet. That does not mean there is nothing to know.'), el('p', { class: 'soft' }, meta(a))],
+  reach: ({ area: a }) => { const [first = [], ...later] = reach(a), rest = later.flat(), resting = notes.filter(e => e.needs.some(n => n.toLowerCase() === a.title.toLowerCase() || a.notes.some(x => x.file.endsWith(`/${n}.md`))))
+    return [el('h2', {}, `If ${a.title} changes`), el('p', {}, `${list(first.map(b => b.title))} ${first.length === 1 ? 'needs' : 'need'} it directly, so check ${first.length === 1 ? 'that' : 'those'} first.` + (rest.length ? ` After that, it can reach ${list(rest.map(b => b.title))}.` : '')),
+      el('h3', {}, 'What the others count on'), ...prose(a.more), el('h3', {}, 'Check first'), ...first.map(b => el('button', { class: 'row', onclick: () => go({ view: 'area', area: b }) }, b.title, el('small', {}, b.more.replace(/\n/g, ' ')))),
+      ...(resting.length ? [el('h3', {}, 'Written on top of it'), ...resting.map(e => card(e))] : []), el('p', {}, el('button', { onclick: () => go({ view: 'area', area: a }) }, `Back to ${a.title}`))] },
+  attention: () => { const some = all.filter(e => e.flag || e.stale); return [el('h2', {}, some.length ? 'Needs a look' : 'Nothing needs a look'), el('p', {}, some.length ? 'Something these rest on has changed since they were written. Read each one. If it still holds, confirm it with /cairn:tidy.' : 'Everything saved still matches the code and what it rests on.'),
+    ...some.map(e => e.kind === 'area' ? el('button', { class: 'row', onclick: () => go({ view: 'area', area: e }) }, e.title, el('small', {}, e.flag || e.stale)) : card(e))] },
+  search: ({ found, text }) => [el('h2', {}, found.length ? `About “${text}”` : `Nothing about “${text}”`), found.length ? '' : el('p', {}, 'Try another word for the same thing.'),
+    ...found.slice(0, 30).map(e => e.kind === 'area' ? el('button', { class: 'row', onclick: () => go({ view: 'area', area: e }) }, e.title, el('small', {}, 'Part of the product')) : card(e, found[0]))],
+}
+function go(next, keep) {
+  state = next; $('panel').replaceChildren(...PANEL[state.view](state).filter(Boolean)); if (!keep) $('panel').scrollTop = 0; paint()
+  if (state.view !== 'search') $('find').value = ''
+  try { history.replaceState(null, '', state.view === 'home' ? '#' : '#' + encodeURIComponent(state.view === 'reach' ? 'reach:' + state.area.file : (state.open || state.area || { file: state.view }).file)) } catch {} // a page inside another page may not change its address
+  if (state.view !== 'home' && state.view !== 'search' && innerWidth <= 860) scrollTo({ top: document.querySelector('main').offsetTop, behavior: calm ? 'auto' : 'smooth' })
+  state.open && $('panel').querySelector('details[open]')?.scrollIntoView({ block: 'nearest' })
+}
+
+// --- the header and the timeline
+const waiting = all.filter(e => e.flag || e.stale).length, days = [...new Set(all.map(e => e.first).filter(Boolean))].sort()
+document.title = $('title').textContent = `What ${D.name} knows`
+$('summary').textContent = (areas.length ? `${plural(areas.length, 'part')} of the product, ` : '') + `${plural(notes.length, 'thing')} worth knowing.` + (areas.some(a => needs(a).length) ? ' A part rests on the parts below it.' : '') + (D.held ? ` ${D.held} more wait for a merge.` : '')
+$('attention').textContent = waiting ? `${waiting} may be out of date` : 'All up to date'; $('attention').onclick = () => go({ view: 'attention' })
+$('key').append(...Object.entries(KINDS).filter(([k]) => notes.some(e => e.kind === k)).map(([k, t]) => el('span', {}, mark(k), t)))
+$('role').append(el('option', { value: '' }, 'everyone'), ...Object.keys(D.roles).map(r => el('option', { value: r }, r))); $('role').onchange = e => { role = e.target.value; go(state, true) }
+$('find').oninput = e => e.target.value.trim() ? go({ view: 'search', text: e.target.value.trim(), found: matches(e.target.value) }) : go({ view: 'home' })
+$('home').onclick = () => go({ view: 'home' }); addEventListener('keydown', e => e.key === 'Escape' && go({ view: 'home' }))
+if (days.length < 2) $('time').remove(); else {
+  const when = $('when'), show = () => { until = +when.value === days.length - 1 ? '' : days[when.value]; $('day').textContent = days[when.value]; paint() }; let timer
+  when.max = when.value = days.length - 1; when.oninput = () => { clearInterval(timer); show() }; $('day').textContent = days.at(-1)
+  $('play').onclick = () => { clearInterval(timer); go({ view: 'home' }); when.value = 0; show(); timer = setInterval(() => { when.value++; show(); if (+when.value >= days.length - 1) clearInterval(timer) }, Math.max(140, Math.min(900, 9000 / days.length))) }
+}
+let was = ''; new ResizeObserver(() => { const now = sky.clientWidth + 'x' + sky.clientHeight; if (now !== was) { was = now; draw() } }).observe(sky)
+draw(); const [, far, file] = decodeURIComponent(location.hash.slice(1)).match(/^(reach:)?(.*)$/), first = byFile.get(file)
+go(!first ? { view: file === 'attention' ? 'attention' : 'home' } : first.kind === 'area' ? { view: far ? 'reach' : 'area', area: first } : { view: 'area', area: areaOf(first), open: first })
+}
+</script>
+</body>
+</html>
