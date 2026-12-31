@@ -26,7 +26,7 @@ Four rules carry the design:
 
 Two more places are read the same way: ~/.cairn/ for what is only yours, in every project, and the shared
 repositories named in .cairn/team.json, for what several projects need or only some people may see.
-Python standard library and git only.
+Python standard library and git only. The tool audit is in audit.py.
 """
 import argparse
 import datetime
@@ -480,7 +480,7 @@ def cmd_team(root, _args):
     write_owners(root)
     here, there = Path(__file__).resolve().parent, root / ".claude" / "skills" / "cairn"
     if here != there:
-        for part in (".claude-plugin/plugin.json", "bin", "hooks", "skills", "cairn.py", "LICENSE"):
+        for part in (".claude-plugin/plugin.json", "bin", "hooks", "skills", "cairn.py", "audit.py", "LICENSE"):
             src, dst = here / part, there / part
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(src, dst, dirs_exist_ok=True) if src.is_dir() else shutil.copy2(src, dst)
@@ -534,6 +534,9 @@ def files_opened(event, root):
 
 def cmd_hook(_root, _args):
     event = json.load(sys.stdin.buffer)
+    if event.get("hook_event_name") == "PreToolUse":
+        import audit
+        return audit.guard(event)
     root, session = repo_root(event.get("cwd")), str(event.get("session_id"))
     if not (root / FOLDER).is_dir():
         return
@@ -557,6 +560,11 @@ def cmd_hook(_root, _args):
         print(json.dumps({
             "systemMessage": f"cairn: {len(good)} saved about {about}" + (f", {len(broken)} broken by this change" if broken else ""),
             "hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(parts)}}))
+
+
+def cmd_audit(root, args):
+    import audit
+    return audit.run(root, args)
 
 
 def main(argv=None):
@@ -586,6 +594,14 @@ def main(argv=None):
     p.add_argument("--as", dest="role", default="", metavar="ROLE")
     command("role", cmd_role, "see or set how you read the memory").add_argument("name", nargs="?")
     command("sync", cmd_sync, "bring the team's shared repositories up to date").add_argument("--quiet", action="store_true")
+    p = command("audit", cmd_audit, "read MCP servers, skills and plugins for harm, without running them")
+    p.add_argument("tools", nargs="*", help="what you plan to install; leave out to audit what is installed")
+    p.add_argument("--text", action="store_true", help="also print the text a tool gives to the agent")
+    p.add_argument("--strict", action="store_true", help="for CI: fail if a tool of this repository is not approved")
+    p = command("approve", cmd_audit, "audit, then record that a person approved these tools")
+    p.add_argument("tools", nargs="+")
+    p.add_argument("--me", action="store_true", help="only for you, not for the team")
+    p.set_defaults(text=False, strict=False)
     p = command("for", cmd_for, "what is saved about some files")
     p.add_argument("paths", nargs="*")
     p.add_argument("--changed", nargs="?", const="", metavar="BASE", help="files changed since BASE")
@@ -601,7 +617,7 @@ def main(argv=None):
             try:
                 root = repo_root()
             except CairnError:
-                if args.command not in ("save", "find", "sync"):  # these also work outside a repository
+                if args.command not in ("save", "find", "audit", "approve", "sync"):  # these also work outside a repository
                     raise
         return args.run(root, args)
     except BrokenPipeError:  # the reader, like `head`, had enough

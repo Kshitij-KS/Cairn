@@ -3,36 +3,27 @@
     "PostToolUse": [
       {
         "matcher": "Read|Edit|Write|NotebookEdit|Bash",
+        "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" hook", "timeout": 10 }]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
         "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" hook",
-            "timeout": 10
-          }
+          { "type": "command", "if": "Bash(claude *)", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" hook", "timeout": 10 },
+          { "type": "command", "if": "Bash(cairn approve *)", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" hook", "timeout": 10 },
+          { "type": "command", "if": "Bash(npx *)", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" hook", "timeout": 10 }
         ]
       }
     ],
     "SessionStart": [
       {
         "matcher": "compact",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" hook",
-            "timeout": 10
-          }
-        ]
+        "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" hook", "timeout": 10 }]
       },
       {
         "matcher": "startup",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" sync --quiet",
-            "timeout": 60,
-            "async": true
-          }
-        ]
+        "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" sync --quiet", "timeout": 60, "async": true }]
       }
     ]
   }
