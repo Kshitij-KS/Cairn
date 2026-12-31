@@ -64,6 +64,9 @@ The lines between the dashes are optional, except that a lesson needs `paths`. A
 stops being true. It only reads text and never runs code. Something that no longer holds is marked out of
 date, and a change that breaks it is told so at once.
 
+An entry can also name what it rests on, such as `needs: decisions/refunds-go-to-the-original-card`. When that
+changes, everything that rests on it is flagged for a second look, until someone reads it and says it still holds.
+
 ## Each person gets what their work needs
 
 `/cairn:start` finds the area a task is about, and brings that area, what it needs, and what depends on it.

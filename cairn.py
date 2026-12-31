@@ -16,13 +16,14 @@ Everything is a short file in .cairn/, in the code repository:
 
     The payment provider treats a repeated request as a new one.
 
-Four rules carry the design:
+Five rules carry the design:
   1. An agent gets what its work needs, not everything: the notes about a file when it opens the file, and
      for a task the area it is in, what that area needs, and what depends on it, seen from the person's role.
   2. An entry speaks up when a change breaks its check, and is marked out of date once it was already
      broken before that change. Checks only read text; they never run code.
   3. An entry that arrived on somebody else's branch is held back until it is merged.
-  4. A role is a view, not a lock. What some people must not read lives in a repository they cannot open.
+  4. An entry that needs another one is flagged when that one changes later, until somebody confirms it.
+  5. A role is a view, not a lock. What some people must not read lives in a repository they cannot open.
 
 Two more places are read the same way: ~/.cairn/ for what is only yours, in every project, and the shared
 repositories named in .cairn/team.json, for what several projects need or only some people may see.
@@ -65,8 +66,10 @@ class Entry:
     check: str = ""
     source: str = ""
     area: str = ""  # the area this belongs to
-    needs: tuple = ()  # only for an area: the areas it depends on
+    needs: tuple = ()  # what this rests on: the name of an area, or an entry such as decisions/refunds
     role: str = ""  # "for:" in the file; other roles see only the title
+    flag: str = ""  # why this may be out of date: something it needs changed after it
+    flagged_by: tuple = ()
 
     @property
     def kind(self):
@@ -84,13 +87,15 @@ class Entry:
     def line(self):
         """A lesson in full, because it is short. Only the title of anything else."""
         if self.kind != "lesson":
-            return f"- {self.kind.capitalize()}: {self.text} ({self.file})"
+            return f"- {self.kind.capitalize()}: {self.text} ({self.file})" + self.warning()
         source = f"from commit {self.source}; " if self.source else ""
-        return f"- {self.text}" + (" " + " ".join(self.more.split()) if self.more else "") + f" ({source}{self.file})"
-
+        return f"- {self.text}" + (" " + " ".join(self.more.split()) if self.more else "") + f" ({source}{self.file})" + self.warning()
 
     def full(self):
-        return f"{self.file}\n{self.text}" + (f"\n\n{self.more}" if self.more else "")
+        return f"{self.file}\n{self.text}" + (f"\n\n{self.more}" if self.more else "") + self.warning()
+
+    def warning(self):
+        return f"\n  CHECK THIS: {self.flag}" if self.flag else ""
 
 
 def matches(path, pattern):
@@ -168,8 +173,11 @@ def load(root, only_here=False):
     """Every entry this person can read: this repository's, the shared ones, then their own."""
     places = [(root / FOLDER, FOLDER)] if root else []
     places += [] if only_here else [(folder / FOLDER, f"~/{FOLDER}/shared/{name}/{FOLDER}") for name, _, folder in shared(root)] + [(home(), "~/" + FOLDER)]
-    return [parse(f"{shown}/{folder}/{f.name}", f.read_text(encoding="utf-8", errors="replace")) for place, shown in places
+    entries = [parse(f"{shown}/{folder}/{f.name}", f.read_text(encoding="utf-8", errors="replace")) for place, shown in places
             for folder in KINDS.values() for f in sorted((place / folder).glob("*.md")) if f.is_file() and not f.is_symlink()]
+    if not only_here:
+        flag(root, entries)
+    return entries
 
 
 # --- rule 2: an entry has to be still true --------------------------------------------------------
@@ -201,6 +209,44 @@ def problem(root, entry, commit=None):
     holds = {"exists": text is not None, "missing": text is None, "contains": m["text"] and m["text"] in (text or ""),
              "lacks": text is not None and m["text"] and m["text"] not in text}[m["verb"] or m["state"]]
     return "" if holds else f"no longer true: {entry.check}"
+
+
+# --- rule 4: what rests on something that changed ------------------------------------------------------
+
+def history(repo):
+    """When each file in .cairn/ was first and last changed: (how many commits ago, last day, first day)."""
+    seen, n = {}, 0
+    for part in git("log", "--format=%x00%as", "--name-only", "HEAD", "--", FOLDER, cwd=repo, ok_to_fail=True).split("\0")[1:]:
+        day, *files = part.split()
+        for f in files:
+            ago, last, _ = seen.get(f, (n, day, day))
+            seen[f] = (ago, last, day)
+        n += 1
+    today = datetime.date.today().isoformat()
+    for line in git("status", "--porcelain", "--untracked-files=all", "--", FOLDER, cwd=repo, ok_to_fail=True).splitlines():
+        seen[line[3:].strip('"')] = (-1, today, seen.get(line[3:].strip('"'), (0, 0, today))[2])
+    return seen
+
+
+def needed_by(entry, entries):
+    """The entries that this one rests on, in the same place."""
+    base = entry.file.rsplit("/", 2)[0]
+    wanted = {n.lower() for n in entry.needs}
+    return [e for e in entries if wanted and e is not entry and e.file.rsplit("/", 2)[0] == base and
+            (e.kind == "area" and e.text.lower() in wanted or "/".join(e.file.split("/")[-2:])[:-3].lower() in wanted)]
+
+
+def flag(root, entries):
+    """Mark every entry that needs one which changed after it. Saying so is all this does."""
+    for name, repo in [("", root)] * bool(root) + [(name, folder) for name, _, folder in shared(root)]:
+        prefix = f"~/{FOLDER}/shared/{name}/" if name else ""
+        mine = [e for e in entries if e.file.startswith(prefix + FOLDER + "/")]
+        when = history(repo) if any(e.needs for e in mine) else {}
+        for e in mine:
+            now = when.get(e.file[len(prefix):], (0,))[0]
+            newer = [d for d in needed_by(e, mine) if when.get(d.file[len(prefix):], (0,))[0] < now]
+            e.flagged_by = tuple(d.file for d in newer)
+            e.flag = "; ".join(f'"{d.text}" changed on {when[d.file[len(prefix):]][1]}, after this was written' for d in newer)
 
 
 # --- rule 3: an entry has to be reviewed, or yours ------------------------------------------------
@@ -365,11 +411,15 @@ def cmd_for(root, args):
     print("\n".join(e.line() for e in good) or "Nothing saved about these files.")
     if broken:
         print("\n" + BROKEN + "\n" + "\n".join(f"{e.line()}\n  {reason}" for e, reason in broken))
+    flagged = [e for e in load(root) if set(e.flagged_by) & set(paths)]
+    if flagged:
+        print("\nThese rest on something that changed here, and may be out of date now:\n" + "\n".join(e.line() for e in flagged))
     print(held_back(bad))
 
 
 def cmd_check(root, _args):
     entries = load(root, only_here=True)
+    flag(root, entries)
     good, broken, bad = sort_out(root, entries)
     shown = defaultdict(int)
     for _, _, name in read_log(root):
@@ -380,8 +430,23 @@ def cmd_check(root, _args):
         print(f"BROKE {e.file}  by a change that is not committed yet: {reason}")
     for e, reason in bad:
         print(f"HELD  {e.file}  {reason}" if reason == UNMERGED else f"STALE {e.file}  {reason}")
+    for e in good:
+        if e.flag:
+            print(f"CHECK {e.file}  {e.flag}")
     print(f"{len(entries)} saved, {len(broken)} broken just now, {len(bad)} held back or out of date")
     return 1 if broken or bad else 0
+
+
+def cmd_confirm(root, args):
+    """Somebody looked at a flagged entry and it still holds. The date goes into the file, so it is reviewed too."""
+    names = {f"{FOLDER}/" + n.replace("\\", "/").split(FOLDER + "/")[-1].replace(".md", "") + ".md" for n in args.entries}
+    for file in sorted(names):
+        if not (root / file).is_file() or file not in trusted(root):
+            raise CairnError(f"there is no {file} here that you can confirm")
+        raw, line = (root / file).read_text(encoding="utf-8").replace("\r\n", "\n"), f"confirmed: {datetime.datetime.now():%Y-%m-%d %H:%M}\n"
+        raw = re.sub(r"\A(---\n(?:.*\n)*?)confirmed: .*\n", r"\1", raw)
+        write(root / file, raw.replace("---\n", "---\n" + line, 1) if raw.startswith("---\n") else f"---\n{line}---\n{raw}")
+        print(f"confirmed {file}")
 
 
 def cmd_save(root, args):
@@ -407,7 +472,8 @@ def cmd_save(root, args):
     if entry.source and not git("rev-parse", "-q", "--verify", entry.source + "^{commit}", cwd=root, ok_to_fail=True):
         raise CairnError(f"there is no commit {entry.source} in this repository")
     areas = {e.text.lower() for e in load(root) if e.kind == "area"}
-    unknown = [n for n in entry.needs + ((entry.area,) if entry.area else ()) if n.lower() not in areas]
+    unknown = [n for n in entry.needs if n.lower() not in areas and not needed_by(Entry(entry.file, "", needs=(n,)), load(root))]
+    unknown += [entry.area] if entry.area and entry.area.lower() not in areas else []
     if unknown:
         raise CairnError(f"there is no area called {', '.join(unknown)}")
     reason = problem(root, entry)
@@ -547,6 +613,7 @@ def cmd_hook(_root, _args):
     entries = [e for e in here if any(e.about(f) for f in opened)]
     if not entries:
         return
+    flag(root, here)
     seen = [name for _, s, name in read_log(root) if s == session]
     if "(compacted)" in seen:
         seen = seen[len(seen) - seen[::-1].index("(compacted)"):]
@@ -582,7 +649,7 @@ def main(argv=None):
     for flag, about in (("--more", "the rest of the text, or - to read it from standard input"), ("--paths", "the files it is about"),
                         ("--check", "a line that says when it stops being true"), ("--source", "the commit it came from")):
         p.add_argument(flag, default="", help=about)
-    for flag, about in (("--area", "the area it belongs to"), ("--needs", "for an area: the areas it depends on"),
+    for flag, about in (("--area", "the area it belongs to"), ("--needs", "what it rests on: areas, or entries such as decisions/refunds"),
                         ("--for", "the role it is for"), ("--to", "save it to this shared repository instead")):
         p.add_argument(flag, default="", help=about, dest={"--for": "role"}.get(flag))
     p.add_argument("--me", action="store_true", help="only for you, in every project")
@@ -606,6 +673,7 @@ def main(argv=None):
     p.add_argument("paths", nargs="*")
     p.add_argument("--changed", nargs="?", const="", metavar="BASE", help="files changed since BASE")
     command("check", cmd_check, "what still holds")
+    command("confirm", cmd_confirm, "a flagged entry still holds").add_argument("entries", nargs="+")
     command("scan", cmd_scan, "leads for first lessons, from the git history")
     command("team", cmd_team, "share Cairn through the repository")
     command("hook", cmd_hook, "called by the agent, not by people")

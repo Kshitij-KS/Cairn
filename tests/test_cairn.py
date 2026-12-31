@@ -331,6 +331,39 @@ class CairnTest(unittest.TestCase):
         self.assertIn("src/jobs/retry.py  (3 fixes)", out)
         self.assertIn("HACK: keep this order", out)
 
+    # --- rule 4: flagged when something it rests on changed after it
+
+    def rested(self):
+        """Steps that rest on a decision, both committed."""
+        self.repo.cairn("save", "decision", "Refunds go to the card", "--more", "Not to store credit.")
+        self.repo.cairn("save", "steps", "Refund a customer", "--more", "1. Press Refund.", "--needs", "decisions/refunds-go-to-the-card")
+        self.repo.commit("save both")
+        return self.repo.dir / ".cairn/decisions/refunds-go-to-the-card.md"
+
+    def test_flagged_when_what_it_rests_on_changes(self):
+        decision = self.rested()
+        self.assertNotIn("CHECK THIS", self.repo.cairn("find", "refund", "customer").stdout)
+        decision.write_text("Refunds go to the card or to store credit\n", encoding="utf-8")
+        for commit in (False, True):  # at once, and still after it is committed
+            if commit:
+                self.repo.commit("allow store credit")
+            with self.subTest(committed=commit):
+                self.assertIn('CHECK THIS: "Refunds go to the card or to store credit" changed on', self.repo.cairn("find", "refund", "customer").stdout)
+                self.assertIn("CHECK .cairn/steps/refund-a-customer.md", self.repo.cairn("check").stdout)
+        self.assertNotIn("CHECK .cairn/decisions", self.repo.cairn("check").stdout)
+
+    def test_confirming_takes_the_flag_off_until_the_next_change(self):
+        decision = self.rested()
+        decision.write_text("Refunds go anywhere\n", encoding="utf-8")
+        self.repo.commit("change it")
+        self.assertEqual(self.repo.cairn("confirm", ".cairn/steps/refund-a-customer.md").returncode, 0)
+        self.assertNotIn("CHECK .cairn", self.repo.cairn("check").stdout)
+        self.repo.commit("still right")
+        self.assertNotIn("CHECK .cairn", self.repo.cairn("check").stdout)
+        decision.write_text("Refunds go nowhere\n", encoding="utf-8")
+        self.repo.commit("change it again")
+        self.assertIn("CHECK .cairn/steps", self.repo.cairn("check").stdout)
+
     def test_changed_lists_lessons_about_the_branch(self):
         self.add()
         self.repo.commit("lesson")

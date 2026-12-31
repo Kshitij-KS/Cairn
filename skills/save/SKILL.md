@@ -15,6 +15,7 @@ Save this: $ARGUMENTS
 3. Pick the place: the team, unless they said it is only for them (`--me`), or it belongs in a shared repository (`--to NAME`, see `.cairn/team.json`). Never copy anything from a shared or private place into this repository.
 4. Run `cairn find <its main words>`. If it is there already, propose to update it with `--replace`.
 5. Show the draft, its kind and its place, and ask: save it, change it, or drop it. No keys, customer data or private facts about people. Save only on their yes:
-   `cairn save <kind> "<first line>" --more "<the rest>" [--area NAME] [--paths "<files>"] [--needs "A, B"] [--for ROLE] [--check "<path> contains <text>"] [--source <commit>]`
+   `cairn save <kind> "<first line>" --more "<the rest>" [--area NAME] [--paths "<files>"] [--needs "A, decisions/NAME"] [--for ROLE] [--check "<path> contains <text>"] [--source <commit>]`
+   `--needs` names what it rests on: an area, or an entry such as `decisions/refunds`. When that changes, this one is flagged for a second look.
    A check says when it stops being true. It is `<path> contains|lacks <text>` or `<path> exists|missing`. Leave out what has no honest value.
 6. Say in one line how to get it back, and that the team has it once the branch is merged. With `--to`, show the push command and ask before running it.
