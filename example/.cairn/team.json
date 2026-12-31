@@ -1,0 +1,5 @@
+{
+  "shared": ["https://github.com/your-org/cairn-company", "https://github.com/your-org/cairn-leadership"],
+  "roles": { "support": ["steps", "note"] },
+  "owners": { "areas/": ["@your-lead"], "decisions/": ["@your-product-manager"], "tools.json": ["@your-security-owner"], "team.json": ["@your-lead"] }
+}
