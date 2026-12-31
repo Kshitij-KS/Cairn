@@ -191,14 +191,18 @@ def text_of(root, path, commit=None):
     return file.read_text(encoding="utf-8", errors="replace") if root in file.parents and file.is_file() else None
 
 
+@functools.lru_cache(None)
+def files_of(root, commit=None):
+    return (git("ls-tree", "-r", "--name-only", commit, cwd=root) if commit else git("ls-files", cwd=root)).splitlines()
+
+
 def problem(root, entry, commit=None):
     """Why this entry is not true now, or was not true in a commit. "" if nothing contradicts it."""
     if entry.elsewhere:
         return ""
     if entry.kind == "lesson" and not entry.paths:
         return "it names no files, and a lesson has to"
-    files = git("ls-tree", "-r", "--name-only", commit, cwd=root) if commit else git("ls-files", cwd=root)
-    if entry.paths and not any(matches(f, p) for f in files.splitlines() for p in entry.paths):
+    if entry.paths and not any(matches(f, p) for f in files_of(root, commit) for p in entry.paths):
         return "no file matches its paths"
     if not entry.check:
         return ""
