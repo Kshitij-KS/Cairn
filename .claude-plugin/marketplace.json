@@ -2,6 +2,6 @@
   "name": "cairn",
   "owner": { "name": "Kshitij Singh" },
   "plugins": [
-    { "name": "cairn", "source": "./", "description": "Your team learns each hard lesson once." }
+    { "name": "cairn", "source": "./", "description": "Shared memory for your team and its AI agents, and an audit of the tools you give them." }
   ]
 }

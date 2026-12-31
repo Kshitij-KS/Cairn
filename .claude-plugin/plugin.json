@@ -1,7 +1,7 @@
 {
   "name": "cairn",
   "version": "2.0.0-draft",
-  "description": "Your team learns each hard lesson once. Cairn shows it to the agent that opens the file it is about.",
+  "description": "Shared memory for your team and its AI agents: save once, find it later, see what your work needs. Audits MCP servers, skills and plugins before you install them.",
   "author": { "name": "Kshitij Singh" },
   "homepage": "https://github.com/Kshitij-KS/Cairn",
   "license": "Apache-2.0"

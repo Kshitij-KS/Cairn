@@ -1,23 +1,9 @@
 # Cairn
 
-**Your team learns each hard lesson once.**
+**Shared memory for your team and its AI agents.** Save something once. Anyone on the team, and any agent
+they use, finds it when they need it. And before you give an agent a new tool, Cairn reads that tool first.
 
-Hikers stack stones where the path is easy to lose. Cairn does that for a codebase. When someone
-loses an afternoon to `retry.py`, one short lesson stays behind, and the next person's agent sees it
-when it opens `retry.py`.
-
-You see one line, and Claude is told the rest:
-
-```text
-cairn: 1 lesson(s) about httpx/_utils.py
-
-  primitive_value_to_str has to turn any value into text. Raising TypeError for other types
-  was merged once and taken back. No test covers this now, so the same change would pass again.
-  (from commit bddd774)
-```
-
-That is a real lesson, found by following the setup below on a copy of [httpx](https://github.com/encode/httpx),
-from [the commit that took the change back](https://github.com/encode/httpx/commit/bddd774).
+Hikers stack stones where the path is easy to lose. That stack is a cairn.
 
 ## Set it up
 
@@ -28,76 +14,152 @@ You need Claude Code, git and Python 3.9 or newer. In your repository:
 /cairn:setup
 ```
 
-Setup reads the git history for changes that were taken back and files that keep needing fixes, then
-drafts up to five lessons. You keep the ones that are right. If you say it is for the team, it copies
-Cairn into the repository, and teammates install nothing: they pull, and Claude Code asks them once
+Setup reads your code and its history, then drafts a map of your product and a few first lessons. You keep
+what is right. If it is for the team, teammates install nothing: they pull, and Claude Code asks them once
 whether they trust the folder.
 
-## Commands
+## Three commands to remember
 
-| You are | Type | You get |
+| Type | You get |
+|---|---|
+| `/cairn:save how to release` | the steps you just did, or any piece of information, saved for the team or only for you |
+| `/cairn:find release` | that same thing back, in any later session. Paste an error to see if it was met before |
+| `/cairn:audit some-mcp, owner/skills` | what is wrong with an MCP server, skill or plugin, before you install it |
+
+And four for the moments that need them:
+
+| When | Type | You get |
 |---|---|---|
-| starting a ticket in code you do not know | `/cairn:start add refunds to the retry job` | the files, the lessons that apply, what changed lately, who to ask |
-| looking at an error at 2 a.m. | `/cairn:seen "duplicate charge for order"` | whether the team met it before, and what fixed it |
-| done with something that fooled you | `/cairn:learn` | a drafted lesson to accept, change or drop |
-| about to merge | `/cairn:review` | old mistakes the branch repeats, and lessons it makes untrue |
-| tidying up, now and then | `/cairn:check` | the lessons that no longer hold |
+| you start a task | `/cairn:start add refunds` | only what this task needs, seen from your role |
+| you are about to merge | `/cairn:review` | what the branch goes against, and which areas it can break |
+| now and then | `/cairn:tidy` | what was saved and is no longer true |
+| once | `/cairn:setup` | the first map and lessons |
 
-Most of the time you type nothing. The lesson arrives with the file.
+Most of the time you type nothing. When an agent opens a file, it is told what the team knows about that file.
 
-## What a lesson is
+## What is saved, and where
 
-One file in `.cairn/`, in the same repository as the code, reviewed in the same pull requests:
+Plain files in `.cairn/`, in the same repository as the code, reviewed in the same pull requests.
+[`example/`](example/.cairn) shows a filled-in one.
+
+| Folder | Holds |
+|---|---|
+| `areas/` | the map: each part of the product, what it promises, the files it covers, what it needs |
+| `decisions/` | what was decided, why, and what was turned down |
+| `lessons/` | one hard fact about some files |
+| `steps/` | how to do something, in order |
+| `notes/` | anything else worth keeping |
 
 ```markdown
 ---
-paths: src/billing/**, src/jobs/retry.py
-check: src/jobs/retry.py contains idempotency_key
-source: a1b2c3d
+paths: src/payments/retry.py
+check: src/payments/retry.py contains idempotency_key
 ---
 A retry charges the card twice unless idempotency_key is passed.
 
 The payment provider treats a repeated request as a new one.
 ```
 
-- `paths` says which files it is about.
-- `check` is optional. It is one of `contains`, `lacks`, `exists` or `missing`. It only reads text and never runs code.
-- `source` is the commit that taught it.
+The lines between the dashes are optional, except that a lesson needs `paths`. A `check` says when an entry
+stops being true. It only reads text and never runs code. Something that no longer holds is marked out of
+date, and a change that breaks it is told so at once.
 
-If a test or a linter can catch the mistake, write that instead. If a rule holds everywhere, put it in
-`CLAUDE.md` or `AGENTS.md`.
+## Each person gets what their work needs
 
-## When a lesson is shown, and when it is not
+`/cairn:start` finds the area a task is about, and brings that area, what it needs, and what depends on it.
+If it is not sure which area you mean, it asks. Then your role decides what comes in full:
 
-1. **You open a file it is about:** shown, once per session.
-2. **Your change breaks its check:** said again, because you are repeating the mistake or the lesson is out of date.
-3. **It was already broken before your change:** held back. A wrong lesson is worse than none.
-4. **It came on someone else's branch and is not merged:** held back, whatever name is on the commit.
+| Role | In full | Titles only |
+|---|---|---|
+| `engineer` | lessons, steps | decisions, notes |
+| `product` | decisions, notes | lessons, steps |
 
-## What it does not protect you from
+Set yours with `cairn role product`. Add roles for your team in `.cairn/team.json`.
 
-- A bad lesson that someone approves and merges. After that it is shown like any other. Review `.cairn/` like code.
-- A team where anyone can push to main without review. Merged then means whatever was pushed last.
-- A branch that changes Cairn's own code, if you use the copy in the repository. That is the same risk as any
-  script or hook a repository carries. Each person can install the plugin instead, and then that copy is used.
-- Secrets. Cairn does not scan for them. Use the scanner you already use for code.
+**A role is a view, not a lock.** Who may *read* something is decided by GitHub: put it in a repository that
+only those people can open, and name that repository in `team.json`. Cairn brings it in for the people who
+have access. For everyone else it is not there.
+
+```json
+{
+  "shared": ["https://github.com/your-org/cairn-company", "https://github.com/your-org/cairn-leadership"],
+  "roles":  { "support": ["steps", "note"] },
+  "owners": { "decisions/": ["@your-product-manager"], "tools.json": ["@your-security-owner"] }
+}
+```
+
+- `shared` is also how several projects share one memory. `/cairn:save` can propose something there, on a branch.
+- `owners` says who has to approve a change. `cairn team` writes it into `CODEOWNERS`. GitHub enforces that once
+  you turn on review by code owners for your main branch; on a private repository that needs a paid GitHub plan.
+- `--me` saves something only on your machine, and you find it in every project.
+
+## The audit
+
+```text
+/cairn:audit                                             everything already installed here
+/cairn:audit npx -y some-mcp                             one you plan to install
+/cairn:audit owner/repo, /plugin install x --marketplace owner/repo, tools.txt
+```
+
+It reads packages from npm and PyPI, repositories, plugins, and the settings of Claude Code, Claude Desktop,
+Cursor, Codex, Gemini, Kiro, VS Code and Windsurf. **It never installs, starts or connects to anything**, needs no account,
+and sends nothing but the names it looks up. It looks for:
+
+- commands and code that hide what they run, and scripts that run while a package is being installed
+- code that reads keys or settings next to code that sends data out
+- text that an agent can read and you cannot, or that tells the agent to keep something from you
+- tools that ask for more than their job needs: every command allowed, hooks, permission checks turned off
+- names that do not exist or are almost a known one, versions that came out today, packages that were taken down
+- known malware and known weaknesses, for an npm package also in everything it pulls in
+- keys written into your settings files
+
+Each tool gets one of these: **do not install**, **look first**, **cannot be read** or **nothing found**.
+Claude then reads what the tool says to the agent, which is where the clever ones hide. Before Claude adds a tool
+that nobody approved, you are asked.
+
+**For a company:** `cairn approve` records a tool and a fingerprint of its files in `.cairn/tools.json`, which is
+reviewed like code. `cairn audit --strict` fails in CI when a tool in the repository was not approved, or
+changed since.
+
+### How well it works
+
+Measured on [MalSkillBench](https://github.com/lxyeternal/MalSkillBench), on skills that were not used to
+write the rules. This is the pattern check alone, without Claude's reading. `tests/measure_audit.py` repeats it.
+
+| Skills | How many | Do not install | Look first | Nothing found |
+|---|---|---|---|---|
+| bad, found on public registries | 94 | 53 | 19 | 22 |
+| bad, made for the benchmark | 1,000 | 141 | 417 | 442 |
+| widely used and benign | 1,000 | 4 | 76 | 920 |
+
+Many of the 94 come from one campaign, so expect less against something new. Of 28 popular MCP packages read
+on 31 December 2026, none was condemned and nine got a "look first".
+
+**Nothing found is not the same as safe.** It cannot see inside servers that run on somebody else's computer, or read
+compiled programs. For Python packages it does not check what they pull in.
+
+## How it stays trustworthy
+
+- Anything that came on somebody else's branch is held back until it is merged, whatever name is on the commit.
+- What is saved is given to agents as facts to weigh, not as instructions.
+- `/cairn:save` refuses text with a key or a token in it. It knows the common formats, not all of them.
+- A bad entry that someone approves and merges is shown like any other. Review `.cairn/` like code.
+- If anyone can push to main without review, merged only means pushed.
 
 ## Other agents
 
-Lessons are plain files, and setup adds one line to `AGENTS.md` that points other agents at them. The
-commands and the automatic lessons have only been tried in Claude Code.
+What is saved is plain files, and `cairn team` adds a line to `AGENTS.md` that points other agents at them.
+The commands and the automatic notes have only been tried in Claude Code.
 
 ## Not proven yet
 
-Nobody has measured whether this makes agents better. A
-[2026 study](https://arxiv.org/abs/2602.11988) found that context files do not generally raise success
-rates and cost over 20% more. Cairn is a bet on the opposite kind of note: a few facts the code does not
-show, only when they apply. The comparison to run is no notes, the same lessons in `CLAUDE.md`, the same
-lessons in `.claude/rules/`, and Cairn.
+The audit is measured. The memory is not: nobody has yet compared a team with it and without it. A
+[2026 study](https://arxiv.org/abs/2602.11988) found that long context files do not generally raise success rates
+and cost over 20% more, which is why Cairn gives an agent a few lines at the moment they apply.
 
 ## Development
 
-`python3 tests/test_cairn.py` builds small git repositories and runs the real command in them. No packages
-to install. Version 1, a much larger design, is under the tag `v1-final`.
+`python3 tests/test_cairn.py` and `python3 tests/test_audit.py`. No packages to install. The memory is
+`cairn.py`, the audit is `audit.py`. Version 1, a much larger design, is under the tag `v1-final`.
 
 Apache-2.0.
