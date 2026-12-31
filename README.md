@@ -160,6 +160,6 @@ and cost over 20% more, which is why Cairn gives an agent a few lines at the mom
 ## Development
 
 `python3 tests/test_cairn.py` and `python3 tests/test_audit.py`. No packages to install. The memory is
-`cairn.py`, the audit is `audit.py`. Version 1, a much larger design, is under the tag `v1-final`.
+`cairn.py`, the audit is `audit.py`. Version 1, a much larger design, is still the `main` branch.
 
 Apache-2.0.
