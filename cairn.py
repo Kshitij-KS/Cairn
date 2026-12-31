@@ -375,14 +375,19 @@ def cmd_context(root, args):
         print(f"\nIt needs {name}" + (f":\n{areas[name.lower()].full()}" if name.lower() in areas else ", which is not mapped."))
     if used_by(here, good):
         print(f"\nUsed by {used_by(here, good)}: a change here can break them.")
-    about = [e for e in good + [e for e, _ in broken] if e.kind != "area" and
-             (e.area.lower() == here.text.lower() or any(matches(p.rstrip("/*"), q) for p in e.paths for q in here.paths))]
+    about = [e for e in good + [e for e, _ in broken] if e.kind != "area" and in_area(e, here)]
     full = [e for e in about if e.kind in reads and e.role in ("", role) or e.role == role]
     print("".join(f"\n{e.line() if e.kind == 'lesson' else e.full()}\n" for e in full).rstrip())
     rest = [e for e in about if e not in full]
     if rest:
         print("\nAlso saved here, titles only:\n" + "\n".join(f"- {e.kind.capitalize()}: {e.text} ({e.file})" for e in rest))
     print(held_back(bad))
+
+
+def in_area(entry, area):
+    """Named in its header, or about files that lie inside the area."""
+    inside = lambda p, q: matches(p.rstrip("/*"), q) or p.rstrip("/*") == q.rstrip("/*")
+    return entry.area.lower() == area.text.lower() or any(inside(p, q) for p in entry.paths for q in area.paths)
 
 
 def cmd_sync(root, args):
