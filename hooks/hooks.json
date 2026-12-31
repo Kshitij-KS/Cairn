@@ -3,13 +3,36 @@
     "PostToolUse": [
       {
         "matcher": "Read|Edit|Write|NotebookEdit|Bash",
-        "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" hook", "timeout": 10 }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" hook",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "SessionStart": [
       {
         "matcher": "compact",
-        "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" hook", "timeout": 10 }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" hook",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/cairn\" sync --quiet",
+            "timeout": 60,
+            "async": true
+          }
+        ]
       }
     ]
   }

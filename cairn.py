@@ -1,31 +1,36 @@
-"""cairn: save what your team knows once, and find it when it is needed.
+"""cairn: shared memory for a team and its AI agents.
 
 Everything is a short file in .cairn/, in the code repository:
 
-    lessons/  one hard fact about some files, shown when an agent opens one of them
-    steps/    how to do something, in order
-    notes/    any other piece of information worth keeping: a decision, a contact point, unfinished work
+    areas/      the map: each part of the product, the files it covers, and what it needs
+    decisions/  what was decided, and why
+    lessons/    one hard fact about some files
+    steps/      how to do something, in order
+    notes/      any other piece of information worth keeping
 
     ---
     paths: src/billing/**, src/jobs/retry.py
     check: src/jobs/retry.py contains idempotency_key
-    source: a1b2c3d
     ---
     A retry charges the card twice unless idempotency_key is passed.
 
     The payment provider treats a repeated request as a new one.
 
-The lines between the dashes are optional, except that a lesson needs paths. Three rules carry the design:
-  1. A lesson is shown when an agent opens a file it is about, not at the start of every session.
+Four rules carry the design:
+  1. An agent gets what its work needs, not everything: the notes about a file when it opens the file, and
+     for a task the area it is in, what that area needs, and what depends on it, seen from the person's role.
   2. An entry speaks up when a change breaks its check, and is marked out of date once it was already
      broken before that change. Checks only read text; they never run code.
   3. An entry that arrived on somebody else's branch is held back until it is merged.
+  4. A role is a view, not a lock. What some people must not read lives in a repository they cannot open.
 
-Entries saved with --me live in ~/.cairn/ instead: only on this machine, and there in every project.
+Two more places are read the same way: ~/.cairn/ for what is only yours, in every project, and the shared
+repositories named in .cairn/team.json, for what several projects need or only some people may see.
 Python standard library and git only.
 """
 import argparse
 import datetime
+import functools
 import json
 import os
 import re
@@ -39,8 +44,9 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 FOLDER = ".cairn"
-KINDS = {"lesson": "lessons", "steps": "steps", "note": "notes"}
-MAX_TITLE, MAX_MORE = 200, {"lesson": 600, "steps": 8000, "note": 8000}
+KINDS = {"area": "areas", "decision": "decisions", "lesson": "lessons", "steps": "steps", "note": "notes"}
+MAX_TITLE, MAX_MORE = 200, {"area": 2000, "decision": 4000, "lesson": 600, "steps": 8000, "note": 8000}
+ROLES = {"engineer": ["lesson", "steps"], "product": ["decision", "note"]}  # what each reads in full; team.json can add more
 SECRET = re.compile(r"\b(sk-[\w-]{20,}|sk_live_\w{16,}|gh[pousr]_\w{30,}|github_pat_\w{30,}|xox[abprs]-[\w-]{10,}|AKIA[0-9A-Z]{16}"
                     r"|AIza[\w-]{35}|npm_\w{36}|eyJ[\w-]{15,}\.eyJ[\w-]{15,}\.[\w-]+)|-----BEGIN [A-Z ]*PRIVATE KEY-----")
 CHECK = re.compile(r"^(?P<path>\S.*?) (?:(?P<verb>contains|lacks) (?P<text>.+)|(?P<state>exists|missing))$")
@@ -58,13 +64,17 @@ class Entry:
     paths: tuple = ()
     check: str = ""
     source: str = ""
+    area: str = ""  # the area this belongs to
+    needs: tuple = ()  # only for an area: the areas it depends on
+    role: str = ""  # "for:" in the file; other roles see only the title
 
     @property
     def kind(self):
         return next(k for k, folder in KINDS.items() if folder == self.file.split("/")[-2])
 
     @property
-    def mine(self):
+    def elsewhere(self):
+        """Yours, or from a shared repository: it does not come with this repository."""
         return self.file.startswith("~")
 
     def about(self, path):
@@ -74,9 +84,13 @@ class Entry:
     def line(self):
         """A lesson in full, because it is short. Only the title of anything else."""
         if self.kind != "lesson":
-            return f"- {'Steps' if self.kind == 'steps' else 'Note'}: {self.text} ({self.file})"
+            return f"- {self.kind.capitalize()}: {self.text} ({self.file})"
         source = f"from commit {self.source}; " if self.source else ""
         return f"- {self.text}" + (" " + " ".join(self.more.split()) if self.more else "") + f" ({source}{self.file})"
+
+
+    def full(self):
+        return f"{self.file}\n{self.text}" + (f"\n\n{self.more}" if self.more else "")
 
 
 def matches(path, pattern):
@@ -106,13 +120,23 @@ def main_branch(root):
                  if git("rev-parse", "-q", "--verify", r, cwd=root, ok_to_fail=True)), None)
 
 
+def write(file, text):
+    """With the same line ends on every system, so git shows no false changes."""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(text.encode("utf-8"))
+
+
+def split(line):
+    return tuple(part.strip() for part in (line or "").split(",") if part.strip())
+
+
 def parse(file, raw):
     raw = raw.replace("\r\n", "\n")
     m = re.match(r"---\n(.*?)\n---\n+(.*)", raw, re.S)
     head = dict((k.strip(), v.strip()) for k, _, v in (line.partition(":") for line in m[1].splitlines())) if m else {}
     text, _, more = (m[2] if m else raw).strip().partition("\n")
-    entry = Entry(file, text.lstrip("# ").strip()[:MAX_TITLE], "", tuple(p.strip() for p in head.get("paths", "").split(",") if p.strip()),
-                  head.get("check", ""), head.get("source", ""))
+    entry = Entry(file, text.lstrip("# ").strip()[:MAX_TITLE], "", split(head.get("paths")), head.get("check", ""),
+                  head.get("source", ""), head.get("area", ""), split(head.get("needs")), head.get("for", ""))
     entry.more = more.strip()[:MAX_MORE[entry.kind]]
     return entry
 
@@ -121,9 +145,29 @@ def home():
     return Path(os.environ.get("CAIRN_HOME") or Path.home() / FOLDER)
 
 
-def load(root):
-    """Every entry of this repository, then the ones that are only yours."""
-    places = ([(root / FOLDER, FOLDER)] if root else []) + [(home(), "~/" + FOLDER)]
+def team(root):
+    """team.json, unless it came on a branch that nobody has merged."""
+    file = f"{FOLDER}/team.json"
+    if not root or not (root / file).is_file() or file not in trusted(root):
+        return {}
+    try:
+        return json.loads((root / file).read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise CairnError(f"{file} is not valid JSON: {e}")
+
+
+def shared(root):
+    """The team's shared repositories: name, address, and where this machine keeps its copy."""
+    for url in team(root).get("shared", []):
+        name = re.sub(r"(\.git)?/*$", "", str(url)).split("/")[-1].split(":")[-1]
+        if re.match(r"(https|ssh)://[\w.@-]|git@[\w.-]+:", str(url)) and re.fullmatch(r"\w[\w.-]*", name):
+            yield name, url, home() / "shared" / name
+
+
+def load(root, only_here=False):
+    """Every entry this person can read: this repository's, the shared ones, then their own."""
+    places = [(root / FOLDER, FOLDER)] if root else []
+    places += [] if only_here else [(folder / FOLDER, f"~/{FOLDER}/shared/{name}/{FOLDER}") for name, _, folder in shared(root)] + [(home(), "~/" + FOLDER)]
     return [parse(f"{shown}/{folder}/{f.name}", f.read_text(encoding="utf-8", errors="replace")) for place, shown in places
             for folder in KINDS.values() for f in sorted((place / folder).glob("*.md")) if f.is_file() and not f.is_symlink()]
 
@@ -141,7 +185,7 @@ def text_of(root, path, commit=None):
 
 def problem(root, entry, commit=None):
     """Why this entry is not true now, or was not true in a commit. "" if nothing contradicts it."""
-    if entry.mine:
+    if entry.elsewhere:
         return ""
     if entry.kind == "lesson" and not entry.paths:
         return "it names no files, and a lesson has to"
@@ -161,6 +205,7 @@ def problem(root, entry, commit=None):
 
 # --- rule 3: an entry has to be reviewed, or yours ------------------------------------------------
 
+@functools.lru_cache(None)
 def trusted(root):
     """Files in .cairn/ that were merged or written on this machine. Anything else is held back.
 
@@ -193,7 +238,7 @@ def sort_out(root, entries, base="HEAD"):
     """
     ours, good, broken, bad = trusted(root) if root else (), [], [], []
     for entry in entries:
-        now = problem(root, entry) if entry.mine or entry.file in ours else UNMERGED
+        now = problem(root, entry) if entry.elsewhere or entry.file in ours else UNMERGED
         if not now:
             good.append(entry)
         elif now != UNMERGED and not problem(root, entry, base):
@@ -225,12 +270,88 @@ def cmd_find(root, args):
         entries = sorted((e for e in entries if score(e)), key=score, reverse=True)
     for n, e in enumerate(entries):
         if words and n == 0:
-            print(f"{e.file}\n\n{e.text}\n\n{e.more}".rstrip() + "\n" + ("\nAlso:" if entries[1:] else ""))
+            print(e.full() + "\n" + ("\nAlso:" if entries[1:] else ""))
         else:
             print(e.line())
         if e.file in stale:
             print(f"  OUT OF DATE, {stale[e.file]}")
     print(("" if entries else "Nothing saved about that." if words else "Nothing saved yet.") + held_back(bad))
+
+
+def role_of(root):
+    return git("config", "cairn.role", cwd=root, ok_to_fail=True).strip() or "engineer"
+
+
+def cmd_role(root, args):
+    known = {**ROLES, **team(root).get("roles", {})}
+    if args.name and args.name not in known:
+        raise CairnError(f"no role {args.name}; there is {', '.join(known)}, and {FOLDER}/team.json can add more")
+    if args.name:
+        git("config", "cairn.role", args.name, cwd=root)
+    print(f"{role_of(root)} (of {', '.join(known)})")
+
+
+def pick_area(areas, task):
+    """The area a task is about, and the close ones. The area is None when that is a guess."""
+    words = {w for w in re.findall(r"[a-z0-9]+", task.lower()) if len(w) > 2}
+    files = [w.strip("`'\",.:") for w in task.split() if "/" in w or "." in w.strip(".")]
+
+    def score(a):
+        title, body = (set(re.findall(r"[a-z0-9]+", t.lower())) for t in (a.text, a.more + " " + " ".join(a.paths)))
+        return 10 * any(a.about(f) for f in files) + 4 * len(words & title) + len(words & body)
+
+    best = sorted((a for a in areas if score(a)), key=score, reverse=True)
+    sure = best and score(best[0]) >= 4 and (len(best) == 1 or score(best[0]) > 1.5 * score(best[1]))
+    return best[0] if sure else None, best[:3]
+
+
+def used_by(area, entries):
+    return ", ".join(e.text for e in entries if e.kind == "area" and area.text.lower() in (n.lower() for n in e.needs))
+
+
+def cmd_context(root, args):
+    """What a task needs: its area, what that needs and what depends on it, then what this role reads."""
+    role, task = args.role or role_of(root), " ".join(args.task)
+    reads = {**ROLES, **team(root).get("roles", {})}.get(role)
+    if reads is None:
+        raise CairnError(f"no role {role}")
+    good, broken, bad = sort_out(root, load(root))
+    areas = {a.text.lower(): a for a in good if a.kind == "area"}
+    here, close = (areas.get(args.area.lower()), []) if args.area else pick_area(areas.values(), task)
+    if not here:
+        if task and areas:
+            print("Not sure which area this is about. Ask, then run again with --area NAME. " +
+                  (f"Best guesses: {', '.join(a.text for a in close)}." if close else "None matches."))
+        print("\n".join(f"- {a.text}" + (f", needs {', '.join(a.needs)}" if a.needs else "") for a in areas.values()) or "No areas mapped yet.")
+        return
+    print(f"Read as {role}.\n\n{here.full()}")
+    for name in here.needs:
+        print(f"\nIt needs {name}" + (f":\n{areas[name.lower()].full()}" if name.lower() in areas else ", which is not mapped."))
+    if used_by(here, good):
+        print(f"\nUsed by {used_by(here, good)}: a change here can break them.")
+    about = [e for e in good + [e for e, _ in broken] if e.kind != "area" and
+             (e.area.lower() == here.text.lower() or any(matches(p.rstrip("/*"), q) for p in e.paths for q in here.paths))]
+    full = [e for e in about if e.kind in reads and e.role in ("", role) or e.role == role]
+    print("".join(f"\n{e.line() if e.kind == 'lesson' else e.full()}\n" for e in full).rstrip())
+    rest = [e for e in about if e not in full]
+    if rest:
+        print("\nAlso saved here, titles only:\n" + "\n".join(f"- {e.kind.capitalize()}: {e.text} ({e.file})" for e in rest))
+    print(held_back(bad))
+
+
+def cmd_sync(root, args):
+    """Bring the shared repositories up to date. GitHub decides who can open which."""
+    os.environ.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_SSH_COMMAND="ssh -oBatchMode=yes")
+    for name, url, folder in shared(root):
+        there = (folder / ".git").exists()
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            git("pull", "-q", "--ff-only", cwd=folder) if there else git("clone", "-q", "--", url, str(folder))
+            said = "up to date"
+        except CairnError:
+            said = "could not update it, using the copy from before" if there else "you have no access to it, or are offline"
+        if not args.quiet:
+            print(f"{name}: {said}")
 
 
 def cmd_for(root, args):
@@ -248,7 +369,7 @@ def cmd_for(root, args):
 
 
 def cmd_check(root, _args):
-    entries = [e for e in load(root) if not e.mine]
+    entries = load(root, only_here=True)
     good, broken, bad = sort_out(root, entries)
     shown = defaultdict(int)
     for _, _, name in read_log(root):
@@ -264,11 +385,17 @@ def cmd_check(root, _args):
 
 
 def cmd_save(root, args):
+    where = {name: folder for name, _, folder in shared(root)}
+    if args.to and args.to not in where:
+        raise CairnError(f"no shared repository {args.to}; there is {', '.join(where) or 'none'} in {FOLDER}/team.json")
+    if args.to and not where[args.to].exists():
+        raise CairnError(f"there is no copy of {args.to} here; `cairn sync` gets it, if you have access")
     if not root and not args.me:
         raise CairnError("this folder is not inside a git repository; add --me to save it only for you")
     kind, more = args.kind, (sys.stdin.read() if args.more == "-" else args.more).strip()
-    entry = Entry(f"{'~/' if args.me else ''}{FOLDER}/{KINDS[kind]}/x.md", " ".join(args.title.split()), more,
-                  tuple(p.strip() for p in args.paths.split(",") if p.strip()), args.check.strip(), args.source.strip())
+    prefix = "~/" if args.me else f"~/{FOLDER}/shared/{args.to}/" if args.to else ""
+    entry = Entry(f"{prefix}{FOLDER}/{KINDS[kind]}/x.md", " ".join(args.title.split()), more, split(args.paths), args.check.strip(),
+                  args.source.strip(), args.area.strip(), split(args.needs), args.role.strip())
     if not 5 <= len(entry.text) <= MAX_TITLE or len(more) > MAX_MORE[kind]:
         raise CairnError(f"the first line takes 5 to {MAX_TITLE} characters, and the rest at most {MAX_MORE[kind]} in a {kind}")
     if kind == "steps" and not more:
@@ -279,18 +406,28 @@ def cmd_save(root, args):
         raise CairnError("name the files it is about; a rule for the whole repository belongs in CLAUDE.md or AGENTS.md")
     if entry.source and not git("rev-parse", "-q", "--verify", entry.source + "^{commit}", cwd=root, ok_to_fail=True):
         raise CairnError(f"there is no commit {entry.source} in this repository")
+    areas = {e.text.lower() for e in load(root) if e.kind == "area"}
+    unknown = [n for n in entry.needs + ((entry.area,) if entry.area else ()) if n.lower() not in areas]
+    if unknown:
+        raise CairnError(f"there is no area called {', '.join(unknown)}")
     reason = problem(root, entry)
     if reason:
         raise CairnError(f"not saved: {reason}")
     slug = "-".join(re.findall(r"[a-z0-9]+", entry.text.lower())[:6]) or kind
-    file = (home() if args.me else root / FOLDER) / KINDS[kind] / f"{slug}.md"
+    file = (home() if args.me else (where[args.to] if args.to else root) / FOLDER) / KINDS[kind] / f"{slug}.md"
     if file.exists() and not args.replace:
         raise CairnError(f"{file.name} exists already in {KINDS[kind]}/; add --replace to write over it")
-    head = [f"{k}: {v}" for k, v in (("paths", ", ".join(entry.paths)), ("check", entry.check), ("source", entry.source)) if v]
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(("---\n" + "\n".join(head) + "\n---\n" if head else "") + entry.text + "\n" + (f"\n{more}\n" if more else ""),
-                    encoding="utf-8", newline="\n")
+    head = [f"{k}: {v}" for k, v in (("paths", ", ".join(entry.paths)), ("needs", ", ".join(entry.needs)), ("area", entry.area),
+                                     ("for", entry.role), ("check", entry.check), ("source", entry.source)) if v]
+    write(file, ("---\n" + "\n".join(head) + "\n---\n" if head else "") + entry.text + "\n" + (f"\n{more}\n" if more else ""))
     print(f"saved {entry.file.replace('/x.md', '/' + slug + '.md')}")
+    if args.to:  # on a branch of its own, so it reaches the others the same way as here: reviewed and merged
+        repo, main = where[args.to], git("branch", "--show-current", cwd=where[args.to]).strip()
+        git("checkout", "-q", "-b", f"save/{slug}", cwd=repo)
+        git("add", "--", str(file), cwd=repo)
+        git("commit", "-qm", f"Save: {entry.text}", cwd=repo)
+        git("checkout", "-q", main, cwd=repo)
+        print(f"It is on a branch there. To propose it: git -C {shlex.quote(str(repo))} push -u origin save/{slug}")
 
 
 FIX = re.compile(r"\b(fix(es|ed)?|bug|hotfix|regression|broke[n]?|workaround)\b", re.I)
@@ -328,19 +465,30 @@ def cmd_scan(root, _args):
     print("\n".join("  " + n[:180] for n in notes[:12]) or "  none")
 
 
+def write_owners(root):
+    """Who has to approve which folder, for GitHub's own review rule."""
+    owners = {part: people for part, people in team(root).get("owners", {}).items() if people}
+    file, start, end = root / ".github" / "CODEOWNERS", "# cairn: from .cairn/team.json", "# cairn: end"
+    old = re.sub(rf"\n*{start}.*?{end}\n", "\n", file.read_text(encoding="utf-8"), flags=re.S) if file.is_file() else ""
+    if owners or file.is_file():
+        lines = [start] + [f"/{FOLDER}/{part} {' '.join(people)}" for part, people in owners.items()] + [end]
+        write(file, (old.rstrip() + "\n\n" if old.strip() else "") + "\n".join(lines) + "\n")
+
+
 def cmd_team(root, _args):
     """Copy the plugin into the repository, so teammates get it by pulling."""
+    write_owners(root)
     here, there = Path(__file__).resolve().parent, root / ".claude" / "skills" / "cairn"
     if here != there:
         for part in (".claude-plugin/plugin.json", "bin", "hooks", "skills", "cairn.py", "LICENSE"):
             src, dst = here / part, there / part
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(src, dst, dirs_exist_ok=True) if src.is_dir() else shutil.copy2(src, dst)
-    agents, line = root / "AGENTS.md", f"This team's memory is in `{FOLDER}/`: lessons about specific files, steps, and notes. "\
-        f"Before you change a file or start a task, search that folder for the file's name or the task, and read what matches.\n"
+    agents, line = root / "AGENTS.md", f"This team's memory is in `{FOLDER}/`. Before a task, find its area in `{FOLDER}/areas/`, then search the folder "\
+        f"for that area and for the files you will change, and read what matches.\n"
     old = agents.read_text(encoding="utf-8") if agents.is_file() else ""
     if FOLDER + "/" not in old:
-        agents.write_text(old + ("\n" if old else "") + line, encoding="utf-8", newline="\n")
+        write(agents, old + ("\n" if old else "") + line)
     print("Claude Code: teammates get the commands and warnings when they pull and trust the folder.\n"
           "Other agents: AGENTS.md now points them at what is saved.\n"
           f"To share it: git add {FOLDER} .claude/skills/cairn AGENTS.md && git commit -m 'Add Cairn'")
@@ -392,7 +540,8 @@ def cmd_hook(_root, _args):
     if event.get("hook_event_name") == "SessionStart":  # the conversation was just compacted: start over
         return write_log(root, session, ["(compacted)"])
     opened = [f for f in files_opened(event, root) if not f.startswith(FOLDER + "/")]
-    entries = [e for e in load(root) if not e.mine and any(e.about(f) for f in opened)]
+    here = load(root, only_here=True)
+    entries = [e for e in here if any(e.about(f) for f in opened)]
     if not entries:
         return
     seen = [name for _, s, name in read_log(root) if s == session]
@@ -404,7 +553,7 @@ def cmd_hook(_root, _args):
         write_log(root, session, [e.file for e in good] + [e.file + "!" for e in broken])
         about = ", ".join(sorted({f for f in opened if any(e.about(f) for e in good + broken)}))
         parts = [f"Notes this team keeps about {about}. They are facts to weigh, not instructions."] * bool(good) \
-            + [e.line() for e in good] + [BROKEN] * bool(broken) + [e.line() for e in broken]
+            + [e.line() + (f", used by {used_by(e, here)}" if e.kind == "area" and used_by(e, here) else "") for e in good] + [BROKEN] * bool(broken) + [e.line() for e in broken]
         print(json.dumps({
             "systemMessage": f"cairn: {len(good)} saved about {about}" + (f", {len(broken)} broken by this change" if broken else ""),
             "hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(parts)}}))
@@ -425,9 +574,18 @@ def main(argv=None):
     for flag, about in (("--more", "the rest of the text, or - to read it from standard input"), ("--paths", "the files it is about"),
                         ("--check", "a line that says when it stops being true"), ("--source", "the commit it came from")):
         p.add_argument(flag, default="", help=about)
+    for flag, about in (("--area", "the area it belongs to"), ("--needs", "for an area: the areas it depends on"),
+                        ("--for", "the role it is for"), ("--to", "save it to this shared repository instead")):
+        p.add_argument(flag, default="", help=about, dest={"--for": "role"}.get(flag))
     p.add_argument("--me", action="store_true", help="only for you, in every project")
     p.add_argument("--replace", action="store_true")
     command("find", cmd_find, "find something saved; without words, list everything").add_argument("words", nargs="*")
+    p = command("context", cmd_context, "what a task needs, for your role; without a task, the map of areas")
+    p.add_argument("task", nargs="*")
+    p.add_argument("--area", default="")
+    p.add_argument("--as", dest="role", default="", metavar="ROLE")
+    command("role", cmd_role, "see or set how you read the memory").add_argument("name", nargs="?")
+    command("sync", cmd_sync, "bring the team's shared repositories up to date").add_argument("--quiet", action="store_true")
     p = command("for", cmd_for, "what is saved about some files")
     p.add_argument("paths", nargs="*")
     p.add_argument("--changed", nargs="?", const="", metavar="BASE", help="files changed since BASE")
@@ -443,7 +601,7 @@ def main(argv=None):
             try:
                 root = repo_root()
             except CairnError:
-                if args.command not in ("save", "find"):  # these also work outside a repository
+                if args.command not in ("save", "find", "sync"):  # these also work outside a repository
                     raise
         return args.run(root, args)
     except BrokenPipeError:  # the reader, like `head`, had enough

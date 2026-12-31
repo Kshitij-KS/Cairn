@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 CAIRN = Path(__file__).resolve().parent.parent / "cairn.py"
@@ -241,6 +242,82 @@ class CairnTest(unittest.TestCase):
         elsewhere = subprocess.run([sys.executable, "-B", CAIRN, "find", "test account"], cwd=self.tmp, capture_output=True, text=True,
                                    env={**os.environ, "CAIRN_HOME": str(self.tmp / "home")})
         self.assertIn("Use the blue one.", elsewhere.stdout)
+
+    # --- the map, roles and shared repositories
+
+    def map(self):
+        self.repo.write("src/checkout/cart.py", "cart = []\n")
+        self.repo.commit("cart")
+        save = lambda *a: self.assertEqual(self.repo.cairn("save", *a).returncode, 0, a)
+        save("area", "Payments", "--more", "Charges cards. Promises one charge per order.", "--paths", "src/jobs/**")
+        save("area", "Checkout", "--more", "Turns a cart into an order.", "--paths", "src/checkout/**", "--needs", "Payments")
+        save("lesson", LESSON, "--paths", "src/jobs/retry.py")
+        save("decision", "Refunds go to the original card", "--more", "Store credit would need a second ledger.", "--area", "Payments")
+        save("note", "Refund launch", "--more", "Promised for March.", "--area", "Payments", "--for", "product")
+
+    def test_each_role_reads_the_same_area_its_own_way(self):
+        self.map()
+        engineer = self.repo.cairn("context", "add refunds to payments").stdout
+        self.assertIn(LESSON, engineer)
+        self.assertNotIn("second ledger", engineer)
+        self.assertIn("Decision: Refunds go to the original card", engineer)  # the title, so it is not a secret
+        self.assertIn("Used by Checkout", engineer)
+        self.repo.cairn("role", "product")
+        product = self.repo.cairn("context", "add refunds to payments").stdout
+        self.assertIn("second ledger", product)
+        self.assertIn("Promised for March.", product)
+        self.assertEqual(self.repo.cairn("role", "wizard").returncode, 2)
+
+    def test_context_brings_what_the_area_needs_and_nothing_else(self):
+        self.map()
+        out = self.repo.cairn("context", "fix src/checkout/cart.py").stdout
+        self.assertIn("It needs Payments:", out)
+        self.assertIn("one charge per order", out)
+        self.assertNotIn(LESSON, out)
+        self.assertIn("Not sure which area", self.repo.cairn("context", "make the logo bigger").stdout)
+        self.assertIn("no area called Ledger", self.repo.cairn("save", "area", "Refunds", "--paths", "src/**", "--needs", "Ledger").stderr)
+
+    def shared(self):
+        """A private repository that several projects read. A folder stands in for GitHub."""
+        product = Repo(self.tmp / "product")
+        product.write(".cairn/decisions/pricing.md", "Pricing stays per seat\n\nUsage pricing scared the first ten customers.\n")
+        product.commit("start")
+        self.repo.git("config", "--global", f"url.{self.tmp.as_posix()}/.insteadOf", "https://git.example.test/")
+        self.repo.write(".cairn/team.json", json.dumps({"shared": ["https://git.example.test/product", "https://git.example.test/locked"],
+                                                        "owners": {"decisions/": ["@priya"]}}))
+        return product
+
+    def test_a_shared_repository_is_read_only_by_those_who_can_open_it(self):
+        with unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig")}):
+            self.shared()
+            out = self.repo.cairn("sync").stdout
+            self.assertIn("product: up to date", out)
+            self.assertIn("locked: you have no access", out)
+            self.assertIn("first ten customers", self.repo.cairn("find", "pricing").stdout)
+            copy = self.tmp / "home/shared/product"
+            subprocess.run(["git", "config", "user.email", "a@b.test"], cwd=copy)
+            subprocess.run(["git", "config", "user.name", "a"], cwd=copy)
+            out = self.repo.cairn("save", "decision", "No free tier in 2027", "--more", "Support cost.", "--to", "product")
+            self.assertIn("push -u origin save/no-free-tier-in-2027", out.stdout, out.stderr)
+            self.assertNotIn("Support cost", self.repo.cairn("find", "free tier").stdout)  # proposed there, not merged yet
+
+    def test_a_branch_cannot_add_a_shared_repository(self):
+        with unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig")}):
+            self.teammate()
+            attacker = Repo(self.tmp / "other")
+            attacker.write(".cairn/team.json", json.dumps({"shared": ["https://git.example.test/product"]}))
+            attacker.commit("settings")
+            attacker.git("push", "-q", "origin", "feature")
+            self.repo.git("pull", "-q", "origin", "feature")
+            self.assertEqual(self.repo.cairn("sync").stdout, "")
+
+    def test_owners_become_the_review_rule_of_github(self):
+        self.repo.write(".github/CODEOWNERS", "* @lead\n")
+        self.repo.write(".cairn/team.json", json.dumps({"owners": {"decisions/": ["@priya"]}}))
+        self.repo.cairn("team")
+        self.repo.cairn("team")
+        self.assertEqual((self.repo.dir / ".github/CODEOWNERS").read_text(),
+                         "* @lead\n\n# cairn: from .cairn/team.json\n/.cairn/decisions/ @priya\n# cairn: end\n")
 
     # --- history and sharing
 
